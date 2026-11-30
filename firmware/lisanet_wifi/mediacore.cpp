@@ -109,9 +109,33 @@ std::string fileNameFromUrl(const std::string &url) {
 bool httpsAuthority(const std::string &url, std::string &auth) {
     if (url.size() < 9 || url.size() > 255 || !startsWithI(url, "https://")) return false;
     for (char c : url) if ((unsigned char)c <= 0x20 || (unsigned char)c >= 0x7F) return false;
-    size_t end = url.find_first_of("/?#", 8);
+    // The host part ends at the first '/', as HTTPClient and browsers read it: a '?', '#' or '@' before that stays
+    // in auth, where hostIsLocal() refuses it (else "https://good.com?@evil/x" would pass as good.com)
+    size_t end = url.find('/', 8);
     auth = url.substr(8, end == std::string::npos ? std::string::npos : end - 8);
     return !auth.empty();
+}
+
+bool splitHttps(const std::string &url, std::string &host, uint16_t &port, std::string &path) {
+    std::string auth;
+    if (!httpsAuthority(url, auth)) return false;
+    size_t colon = auth.find(':');
+    host = auth.substr(0, colon);
+    port = 443;
+    if (colon != std::string::npos) {
+        std::string p = auth.substr(colon + 1);
+        if (p.empty() || p.size() > 5) return false;
+        uint32_t v = 0;
+        for (char c : p) { if (!isdigit((unsigned char)c)) return false; v = v * 10 + (c - '0'); }
+        if (v == 0 || v > 65535) return false;
+        port = (uint16_t)v;
+    }
+    size_t at = 8 + auth.size();
+    path = at < url.size() ? url.substr(at) : "/";
+    size_t hash = path.find('#');
+    if (hash != std::string::npos) path.erase(hash);
+    if (path.empty() || path[0] != '/') path = "/" + path;
+    return !host.empty();
 }
 
 std::string resolveLocation(const std::string &base, const std::string &loc) {

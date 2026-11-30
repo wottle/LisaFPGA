@@ -132,3 +132,22 @@ Not checked against hardware yet. Needs:
 
 The Office System virtual-disk driver (`~/Documents/Development/LisaVDisk`, parked) and writing an image onto a real
 diskette from the Lisa (a possible later option for a Lisa with no floppy emulator).
+
+## Phase 3b: a trusted, user-chosen catalog feed (agreed 2026-11-30)
+
+Trust sits on the feed, not on the image hosts: a network attacker who can change the catalog can change its SHA-256
+too, so the XIAO checks the certificate of the feed's host, and `M:` then requires a SHA-256 (taken from that trusted
+catalog) for every image. Image hosts need no certificate check: the SHA vouches for the bytes.
+
+- **Feed setting** on the FujiNet card: "Lisa Store catalog" base URL, default `https://lisa-api.wottle.com`, kept in
+  NVS with the other card settings. A feed is any https base with `lisa/catalog.txt` and `lisa/app/<slug>.txt`
+  under it; a static copy in a GitHub repo works (`https://raw.githubusercontent.com/<user>/<repo>/main`).
+- **Lisa Store learns the feed from the board**: it first GETs `http://<board>/lisastore` (answered by the XIAO itself,
+  as it answers `/config`), and falls back to its built-in default when nothing answers (LisaEm, a stock FujiNet).
+- **Certificates**: N: requests to the configured feed's host are checked against pinned roots (Google Trust Services,
+  as `chat_roots.h` already has, plus ISRG Root X1/X2 for Let's Encrypt: GitHub raw and most static hosts). Other N:
+  hosts stay unchecked, as today. A feed on another CA is refused with a clear message. Needs the network clock.
+- **M: requires a SHA-256** on the LisaNet board: a MOUNT with an empty one is refused (Lisa Store says the catalog
+  entry has no checksum). LisaEm is unchanged (curl checks certificates there).
+- **Catalog**: all 14 entries carry a SHA-256 and all 14 match their images (checked 2026-11-30). The Worker should
+  fill it in on save; and an export script in LisaCatalog writes a static feed for mirroring.

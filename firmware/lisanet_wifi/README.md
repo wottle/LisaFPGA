@@ -195,6 +195,10 @@ The card shows how many requests the Lisa made and a log of them, including anyt
 It answers HTTP and HTTPS (GET, POST, PUT, DELETE), the JSON parser, the network clock, and the FujiNet's status and
 adapter information. HTTPS certificates are not checked.
 
+**Drive firmware (from 0.26).** The Settings tab shows the firmware of the board's own ESP32s, ESFloppy and
+ESProFile, as they last reported it: ESFloppy in Normal mode or while its files are managed, ESProFile only while its
+files are managed. The last version seen is kept across restarts.
+
 **Mounting disk images (M:, from 0.22; downloads from 0.24).** The FujiNet also answers the media device `M:` (device
 byte 0x6D) that Lisa Store's Mount button uses, byte for byte as LisaEm's emulated FujiNet does (MOUNT, EJECT, STATUS;
 see `mediacore.h`). The board downloads the image over HTTPS, writes it onto ESFloppy's card as

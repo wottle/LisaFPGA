@@ -7,6 +7,8 @@
 //
 // API (all paths absolute, as in docs/lisanet_link_protocol.md):
 //   GET  /                          the page
+//   GET  /api/drivefw              {"floppy":{"fw","ago"},"profile":{...}}: ESFloppy's and ESProFile's firmware as last
+//                                   reported (fwseen.h); ago in s, -1 = from before a restart
 //   GET  /api/hello                 {"fw":"..."}: which board's card this is (ESFloppy or ESProFile, from the
 //                                   LisaFPGA menu's WIFI FDD / WIFI HDD)
 //   GET  /api/info                  {"card":bytes,"free":bytes,"fw":"..."}  (free space needs a FAT scan: ~10 s)
@@ -54,6 +56,7 @@
 #include "web.h"
 #include "config.h"
 #include "sdlink.h"
+#include "fwseen.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
@@ -605,6 +608,18 @@ static void handleDriveEject() {
     sendStatus(sdlink::driveEject((uint8_t)d, force));
 }
 
+// The board's own ESP32s' firmware, as last reported (fwseen.h). ESFloppy is asked again (its drive status, or the SD
+// server's HELLO, whichever answers) unless it reported in the last 10 s; ESProFile only answers HELLO while its files
+// are managed, so it is asked only then -- a HELLO in Normal mode reaches ESFloppy's drive firmware, which ignores it.
+static void handleDriveFw() {
+    if (!authorized()) return;
+    if (!fwseen::seenWithin(false, 10000) && !fwseen::seenWithin(true, 10000)) {
+        sdlink::DriveStatus d;
+        if (sdlink::driveStatus(d) != sdlink::OK) { String fw; sdlink::hello(fw); }
+    }
+    server.send(200, "application/json", fwseen::json());
+}
+
 // ---- This board's own firmware (ota.h) -------------------------------------------------------
 static void handleFwInfo() {
     if (!authorized()) return;
@@ -700,6 +715,7 @@ void begin() {
     server.on("/api/drive/ls", HTTP_GET, handleDriveLs);
     server.on("/api/drive/insert", HTTP_POST, handleDriveInsert);
     server.on("/api/drive/eject", HTTP_POST, handleDriveEject);
+    server.on("/api/drivefw", HTTP_GET, handleDriveFw);
     server.on("/api/fw", HTTP_GET, handleFwInfo);
     server.on("/api/fw/update", HTTP_POST, handleFwDone, handleFwBody);
     server.on("/api/fw/rollback", HTTP_POST, handleFwRollback);

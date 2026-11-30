@@ -5,7 +5,6 @@
 #include "drivecache.h"
 #include "config.h"
 #include <WiFi.h>
-#include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 
 namespace media {
@@ -37,16 +36,19 @@ struct EsDrive : mediacore::Drive {
     int uploadClose(bool abandon) override { return note("upload close", sdlink::driveUploadClose(abandon)); }
 };
 
-// The board's HTTPS client. Certificates are not checked (no certificate store here, as for the N: units); the
-// catalog's SHA-256, when it has one, is what vouches for the image. The address check resolves the name just before
-// the GET, which resolves it again: the same DNS cache answers both, so a rebinding trick has a very short window.
+// The board's HTTPS client. It connects to exactly the address addressOk() checked (no second DNS lookup, so a name
+// that changes its answer between the two cannot reach the local network), sends the host name for TLS, and writes
+// the request from mediacore::splitHttps(), so nothing re-parses the URL. HTTP/1.0: no chunked bodies, the server
+// closes at the end. Certificates are not checked (no certificate store here, as for the N: units); the catalog's
+// SHA-256, when it has one, is what vouches for the image -- see the plan's known risks.
 struct EspHttp : mediacore::Http {
     WiFiClientSecure *client = nullptr;
-    HTTPClient *http = nullptr;
-    NetworkClient *stream = nullptr;
     int64_t remaining = -1;
+    std::string checkedHost;
+    IPAddress checkedIp;
 
     bool addressOk(const std::string &host) override {
+        checkedHost.clear();
         if (WiFi.status() != WL_CONNECTED) return false;
         IPAddress ip;
         if (!WiFi.hostByName(host.c_str(), ip)) return false;
@@ -55,47 +57,79 @@ struct EspHttp : mediacore::Http {
             Serial.printf("[media] %s resolves to %s: refused\r\n", host.c_str(), ip.toString().c_str());
             return false;
         }
+        checkedHost = host;
+        checkedIp = ip;
         return true;
+    }
+
+    // One header line (without CR LF) within the deadline; false on time-out or a line over 1 KB
+    bool readLine(String &line, uint32_t deadline) {
+        line = "";
+        while ((int32_t)(millis() - deadline) < 0) {
+            if (!client->available()) {
+                if (!client->connected()) return false;
+                delay(1);
+                continue;
+            }
+            char c = client->read();
+            if (c == '\n') { if (line.endsWith("\r")) line.remove(line.length() - 1); return true; }
+            if (line.length() >= 1024) return false;
+            line += c;
+        }
+        return false;
     }
 
     int get(const std::string &url, std::string &location, int64_t &length) override {
         close();
+        std::string host, path;
+        uint16_t port;
+        if (!mediacore::splitHttps(url, host, port, path) || host != checkedHost) return -1;   // check, then connect
         client = new WiFiClientSecure();
         client->setInsecure();
-        http = new HTTPClient();
-        http->useHTTP10(true);                               // no chunked encoding: the body streams as sent
-        http->setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);   // mediacore checks every hop itself
-        http->setTimeout(10000);
-        http->setUserAgent("LisaNet-FujiNet/" LISANET_WIFI_VERSION);
-        static const char *keys[] = {"Location"};
-        if (!http->begin(*client, String(url.c_str()))) return -1;
-        http->collectHeaders(keys, 1);
-        int code = http->GET();
-        if (code <= 0) return code;
-        location = http->header("Location").c_str();
-        length = http->getSize();                            // -1 when the server did not say
+        client->setConnectionTimeout(8000);
+        client->setHandshakeTimeout(8);
+        if (!client->connect(checkedIp, port, host.c_str(), nullptr, nullptr, nullptr)) return -1;
+        String req = String("GET ") + path.c_str() + " HTTP/1.0\r\nHost: " + host.c_str();
+        if (port != 443) req += String(":") + port;
+        req += "\r\nUser-Agent: LisaNet-FujiNet/" LISANET_WIFI_VERSION "\r\nAccept: */*\r\nConnection: close\r\n\r\n";
+        if (client->print(req) != req.length()) return -1;
+        uint32_t deadline = millis() + 10000;
+        String line;
+        if (!readLine(line, deadline) || !line.startsWith("HTTP/1.") || line.length() < 12) return -1;
+        int code = line.substring(9, 12).toInt();
+        length = -1;
+        location.clear();
+        int headers = 0;
+        while (true) {
+            if (!readLine(line, deadline) || ++headers > 64) return -1;
+            if (!line.length()) break;                       // the blank line: the body follows
+            int colon = line.indexOf(':');
+            if (colon <= 0) continue;
+            String k = line.substring(0, colon), v = line.substring(colon + 1);
+            k.trim();
+            v.trim();
+            if (k.equalsIgnoreCase("Location")) location = v.c_str();
+            else if (k.equalsIgnoreCase("Content-Length")) length = (int64_t)strtoll(v.c_str(), nullptr, 10);
+        }
         remaining = length;
-        stream = http->getStreamPtr();
         return code;
     }
 
     int read(uint8_t *buf, size_t max) override {
-        if (!stream) return -2;
+        if (!client) return -2;
         if (remaining == 0) return -1;
-        int avail = stream->available();
-        if (avail <= 0) return stream->connected() ? 0 : -1;   // closed: the body ended (early, if bytes were due)
+        int avail = client->available();
+        if (avail <= 0) return client->connected() ? 0 : -1;   // closed: the body ended (early, if bytes were due)
         size_t want = min((size_t)avail, max);
         if (remaining > 0 && (int64_t)want > remaining) want = (size_t)remaining;
-        int got = stream->read(buf, want);
+        int got = client->read(buf, want);
         if (got <= 0) return 0;
         if (remaining > 0) remaining -= got;
         return got;
     }
 
     void close() override {
-        if (http) { http->end(); delete http; http = nullptr; }
-        if (client) { delete client; client = nullptr; }
-        stream = nullptr;
+        if (client) { client->stop(); delete client; client = nullptr; }
         remaining = -1;
     }
 };

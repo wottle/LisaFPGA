@@ -132,6 +132,10 @@ AI chat is off unless you turn it on here; while it is off, nothing is ever sent
 <button id="fwBack" hidden></button><progress id="fwProg" max="1" value="0" hidden></progress><span class="mut" id="fwT"></span></div>
 <p class="mut">Choose <b>lisanet_wifi.ino.bin</b> from the firmware's build folder (not the .merged.bin). The board restarts into it.
 A new version has to run for 20 s before it is kept: if it crashes sooner, the board goes back to this one by itself.</p></div>
+<div class="card"><h3>Drive firmware</h3>
+<div class="row"><label class="k">ESFloppy</label><span id="fwFdd">-</span></div>
+<div class="row"><label class="k">ESProFile</label><span id="fwHdd">-</span></div>
+<p class="mut">As the drives last reported it. ESFloppy answers in Normal mode and while its files are managed; ESProFile only while its files are managed (Manage ESProFile files).</p></div>
 <div class="card"><h3>WiFi network and factory reset</h3>
 <div class="row"><button id="bForget">Forget the WiFi network...</button><button id="bFactory" class="danger">Erase the WiFi board's settings...</button></div>
 <p class="mut"><b>Forget the WiFi network</b> keeps every other setting, the web page password included, and restarts into the setup
@@ -346,7 +350,7 @@ async function filesCheck(first){let on=false,mode=-1;try{const s=await fpga('/a
  if(!spaced){spaced=true;load().then(space);}else load();}
 function showTab(set){$('tabF').className=set?'':'on';$('tabS').className=set?'on':'';$('tFiles').hidden=set;$('tSet').hidden=!set;msg('');
  try{history.replaceState(null,'',location.pathname+(set?'':'#files'))}catch(e){}
- clearInterval(fpoll);if(set){frefresh();fwInfo();fpoll=setInterval(frefresh,3000);}
+ clearInterval(fpoll);if(set){frefresh();fwInfo();driveFw();fpoll=setInterval(frefresh,3000);}
  else{filesCheck(true);fpoll=setInterval(()=>filesCheck(false),3000);}}
 $('tabF').onclick=()=>showTab(false);$('tabS').onclick=()=>showTab(true);
 // ESP32 mode, from the Settings tab or the Files tab's shortcut buttons. The chosen ESP32 restarts as the SD server.
@@ -389,6 +393,10 @@ $('bPower').onclick=()=>{const on=fst&&fst.lisaOn;
 $('bReset').onclick=()=>{if(confirm('Reset the Lisa? This is a hard stop, like the real reset button: anything unsaved is lost, and a disk that was being written may need repairing.'))
   fdo(async()=>{await fpga('/api/fpga/action?a=reset',{method:'POST'});msg('Reset pressed.');});};
 // ---- This board's firmware: upload to the other slot, restart, wait for it to come back ----
+async function driveFw(){try{const d=await fpga('/api/drivefw');
+ for(const [id,v] of [['fwFdd',d.floppy],['fwHdd',d.profile]]){const e=$(id);
+  e.textContent=!v.fw?'not seen yet':v.fw+(v.ago<0?' (last seen before the WiFi board restarted)':v.ago>60?' (last seen '+Math.round(v.ago/60)+' min ago)':'');}}
+ catch(e){}}
 async function fwInfo(){try{const f=await fpga('/api/fw');
  const r=$('fwRun');r.textContent=f.version+(f.notes?' ('+f.notes+')':'')+(f.pending?' -- on trial: kept after 20 s':'');r.title='Running from flash slot '+f.slot;
  const b=$('fwBack');b.hidden=!f.canRollBack;b.textContent='Go back to '+(f.prev||'the previous version');return f;}

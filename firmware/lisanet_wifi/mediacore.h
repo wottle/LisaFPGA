@@ -71,6 +71,10 @@ bool ipv4Blocked(uint32_t addr);                             // for a resolved a
 std::string fileNameFromUrl(const std::string &url);         // last path segment, safe characters, ends in .dc42
 bool httpsAuthority(const std::string &url, std::string &auth);   // "https://host[:port]/..." -> host[:port]
 std::string hostOf(const std::string &authority);            // host[:port] -> host
+// "https://host[:port]/path?query#fragment" -> host, port (443 if none), "/path?query" (the fragment never goes on the
+// wire). False if it is not https or the port is not 1-65535. The firmware builds its request from these, so it
+// connects to exactly the host that was checked.
+bool splitHttps(const std::string &url, std::string &host, uint16_t &port, std::string &path);
 std::string resolveLocation(const std::string &base, const std::string &loc);   // absolute URL, or empty
 
 // SHA-256, for the MOUNT's optional check

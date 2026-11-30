@@ -177,6 +177,24 @@ int main() {
     CHECK(ipv4Blocked(0xC0A80040));                 // 192.168.0.64
     CHECK(!ipv4Blocked(0xB9C76C85));                // 185.199.108.133 (GitHub's raw content)
 
+    // ---- the host ends at the first '/', as HTTPClient (and browsers) read it: no parser differential ----
+    {
+        std::string a;
+        CHECK(httpsAuthority("https://good.com?@192.168.0.1/x", a) && a == "good.com?@192.168.0.1");
+        CHECK(hostIsLocal(a));                                     // '?' and '@' are not host characters
+        CHECK(httpsAuthority("https://good.com#@evil.example.com/x", a) && hostIsLocal(a));
+        CHECK(httpsAuthority("https://good.com\\@evil.example.com/x", a) && hostIsLocal(a));
+        std::string h, path;
+        uint16_t port = 0;
+        CHECK(splitHttps("https://Raw.Example.com/a/b.dc42?x=1#frag", h, port, path));
+        CHECK(h == "Raw.Example.com" && port == 443 && path == "/a/b.dc42?x=1");   // no fragment on the wire
+        CHECK(splitHttps("https://h.example.com:8443/p", h, port, path) && h == "h.example.com" && port == 8443 && path == "/p");
+        CHECK(splitHttps("https://h.example.com", h, port, path) && path == "/" && port == 443);
+        CHECK(!splitHttps("https://h.example.com:0/p", h, port, path));
+        CHECK(!splitHttps("https://h.example.com:65536/p", h, port, path));
+        CHECK(!splitHttps("http://h.example.com/p", h, port, path));
+    }
+
     // ---- file names: as LisaEm names its cached downloads ----
     CHECK_EQ(fileNameFromUrl(URL), "lisafuji.dc42");
     CHECK_EQ(fileNameFromUrl("https://h.com/a/LisaFuji Browser.dc42?x=1#y"), "LisaFuji_Browser.dc42");
@@ -439,6 +457,8 @@ int main() {
         CHECK(mountUrl(m, "https://192.168.0.64/a.dc42") == MOUNT_BAD_REQUEST);
         CHECK(mountUrl(m, "https://localhost/a.dc42") == MOUNT_BAD_REQUEST);
         CHECK(mountUrl(m, "https://lisa-api.wottle.com/a b.dc42") == MOUNT_BAD_REQUEST);
+        CHECK(mountUrl(m, "https://lisa-api.wottle.com?@192.168.0.1/a.dc42") == MOUNT_BAD_REQUEST);   // parser trick
+        CHECK(mountUrl(m, "https://lisa-api.wottle.com#@printer.local/a.dc42") == MOUNT_BAD_REQUEST);
         CHECK(mountUrl(m, "https://lisa-api.wottle.com/" + std::string(250, 'a')) == MOUNT_BAD_REQUEST);
         CHECK(m.state() == STATE_IDLE && h.asked.empty());
     }

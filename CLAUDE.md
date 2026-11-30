@@ -7,13 +7,13 @@ github.com/wottle/LisaFPGA), working tree clean apart from untracked Vivado run 
 History note: `abaa663` (prebuilt XIAO images, another session) landed on `main` while 0.18 was in progress; 0.18 was
 rebased onto it (`a6c1e87`), the images refreshed (`0f60626`), and the pre-rebase copy `c28898f` merged in (`d839347`)
 rather than force-pushed -- so 0.18 appears twice in the log with identical content. **Before pushing, fetch and check
-that `mine/main` has no commits the branch lacks; force pushes are blocked here.** ESFloppy fork `main` = `lisanet` = `f3ff439` (1.0L5, floppy remote 0.5: uploads), ESProFile fork `main` = `81f33f3`.
+that `mine/main` has no commits the branch lacks; force pushes are blocked here.** ESFloppy fork `main` = `lisanet` = 1.0L5b (floppy remote 0.5: uploads, plain paths, real HELLO version), ESProFile fork `main` = `81f33f3`.
 
 **On the board:**
 - FPGA: the TV MENU build (control version 4, below) = the COMMITTED `LisaFPGA.runs/impl_1/top.{bit,mcs}` (copy
   `tools/esp32_wifi_test/backup/fpga_tvmenu_2026-11-03.{bit,mcs}`), JTAG-tested and working (user, 2026-11-03);
   FLASHED 2026-11-03 (3 MHz, use_file; erase/program/verify OK; cold boot PASSED 2026-11-03: settings and a saved TV MENU OFF persist). WNS +0.165 / WHS +0.036.
-- ESFloppy: LisaNet firmware 1.0L5, floppy remote 0.5 (menu copy, WiFi notice, uploads), installed 2026-11-30 from the SD card. ESProFile: `81f33f3`.
+- ESFloppy: LisaNet firmware 1.0L5b, floppy remote 0.5 (menu copy, WiFi notice, uploads), installed 2026-11-30 from the SD card. ESProFile: `81f33f3`.
 - XIAO: **0.21 installed and working** (user, 2026-11-03) = source = `release/` images. 0.20 was built but never
   installed (superseded before release). 0.19: "Menu on the TV" checkbox (control version 4). 0.18: the AI chat's reply timeout
   was really ~4.5 s -- `HTTPClient::setTimeout()` takes a **uint16_t** of ms, so the old 70000 wrapped to 4464; now a
@@ -71,6 +71,14 @@ on a JTAG load: splash, menu, highlight, settings, adjust readout, ESFloppy igno
 - ESFloppy (`lisanet` branch): `lisanetMenu.cpp` parses the frames (fed every link byte from `lisanetDrive.cpp`) and
   draws the gear splash (1 s, or until a press), the menu (values worded as on the TV), or the adjust readout;
   `ui.cpp` skips its own buttons/screen while the copy is showing (dropped after 800 ms without frames).
+
+**Done 2026-11-30 (later):** XIAO 0.25/0.26 + ESFloppy 1.0L5a/1.0L5b, confirmed on the board. Security fixes from a review:
+the URL's host ends at the first '/' (as HTTPClient reads it; `https://good.com?@evil/x` was a parser differential),
+and downloads no longer use HTTPClient: media.cpp connects to the exact IP addressOk() checked (SNI = host) and writes
+an HTTP/1.0 request from `mediacore::splitHttps()`. ESFloppy's DRIVE_INSERT takes only plain paths (one spelling per
+file) and its in-use checks ignore case. New Drive firmware card (`fwseen.*`, `/api/drivefw`): ESFloppy's and
+ESProFile's versions as last reported, kept in NVS. ESFloppy's SD server HELLO now reports its real version.
+Next: phase 3b, a trusted user-chosen catalog feed (plan doc).
 
 **Done 2026-11-30:** XIAO 0.24 + ESFloppy 1.0L5 (floppy remote 0.5): phase 3 of the media-mount plan. MOUNT downloads
 over HTTPS (mediacore: redirects by hand, each hop and resolved address checked, DC42 size from its header, optional

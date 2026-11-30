@@ -1,6 +1,7 @@
 // sdlink -- LisaNet link client (docs/lisanet_link_protocol.md). Written with an AI assistant.
 // The same framing and retry rules as tools/lisanet_client/lisanet.ps1, which was used to test the server over USB.
 #include "sdlink.h"
+#include "fwseen.h"
 
 namespace sdlink {
 
@@ -104,7 +105,7 @@ static int pathCall(uint8_t cmd, const String &path, uint32_t timeoutMs = 2000) 
 
 int hello(String &fw) {
     int s = call(0x01, nullptr, 0, nullptr, 0, 500);
-    if (s == OK && respLen() >= 3) fw = String((const char *)resp() + 3).substring(0, respLen() - 3);
+    if (s == OK && respLen() >= 3) { fw = String((const char *)resp() + 3).substring(0, respLen() - 3); fwseen::note(fw); }
     return s;
 }
 
@@ -262,6 +263,7 @@ int driveStatus(DriveStatus &s) {
         s.drive[d].name = lenStr(p, end);
     }
     s.firmware = lenStr(p, end);
+    fwseen::note(s.firmware);
     return OK;
 }
 
