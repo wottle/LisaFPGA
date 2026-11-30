@@ -7,13 +7,13 @@ github.com/wottle/LisaFPGA), working tree clean apart from untracked Vivado run 
 History note: `abaa663` (prebuilt XIAO images, another session) landed on `main` while 0.18 was in progress; 0.18 was
 rebased onto it (`a6c1e87`), the images refreshed (`0f60626`), and the pre-rebase copy `c28898f` merged in (`d839347`)
 rather than force-pushed -- so 0.18 appears twice in the log with identical content. **Before pushing, fetch and check
-that `mine/main` has no commits the branch lacks; force pushes are blocked here.** ESFloppy fork `main` = `lisanet` = `3c8c18c` (WiFi notice), ESProFile fork `main` = `81f33f3`.
+that `mine/main` has no commits the branch lacks; force pushes are blocked here.** ESFloppy fork `main` = `lisanet` = `f3ff439` (1.0L5, floppy remote 0.5: uploads), ESProFile fork `main` = `81f33f3`.
 
 **On the board:**
 - FPGA: the TV MENU build (control version 4, below) = the COMMITTED `LisaFPGA.runs/impl_1/top.{bit,mcs}` (copy
   `tools/esp32_wifi_test/backup/fpga_tvmenu_2026-11-03.{bit,mcs}`), JTAG-tested and working (user, 2026-11-03);
   FLASHED 2026-11-03 (3 MHz, use_file; erase/program/verify OK; cold boot PASSED 2026-11-03: settings and a saved TV MENU OFF persist). WNS +0.165 / WHS +0.036.
-- ESFloppy: LisaNet firmware, floppy remote 0.4 (menu copy + WiFi notice), flashed 2026-11-03. ESProFile: `81f33f3`.
+- ESFloppy: LisaNet firmware 1.0L5, floppy remote 0.5 (menu copy, WiFi notice, uploads), installed 2026-11-30 from the SD card. ESProFile: `81f33f3`.
 - XIAO: **0.21 installed and working** (user, 2026-11-03) = source = `release/` images. 0.20 was built but never
   installed (superseded before release). 0.19: "Menu on the TV" checkbox (control version 4). 0.18: the AI chat's reply timeout
   was really ~4.5 s -- `HTTPClient::setTimeout()` takes a **uint16_t** of ms, so the old 70000 wrapped to 4464; now a
