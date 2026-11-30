@@ -111,15 +111,6 @@ void poll() {
     }
 }
 
-bool find(const String &fileName, String &path, uint64_t &size) {
-    if (state != READY || (mode != 0 && mode != 255)) return false;
-    for (const Img &i : images) {
-        int slash = i.path.lastIndexOf('/');
-        if (i.path.substring(slash + 1).equalsIgnoreCase(fileName)) { path = i.path; size = i.size; return true; }
-    }
-    return false;
-}
-
 static void esc(String &o, const String &s) {
     for (char c : s) {
         if (c == '"' || c == '\\') { o += '\\'; o += c; }

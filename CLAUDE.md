@@ -72,6 +72,15 @@ on a JTAG load: splash, menu, highlight, settings, adjust readout, ESFloppy igno
   draws the gear splash (1 s, or until a press), the menu (values worded as on the TV), or the adjust readout;
   `ui.cpp` skips its own buttons/screen while the copy is showing (dropped after 800 ms without frames).
 
+**Done 2026-11-30:** XIAO 0.24 + ESFloppy 1.0L5 (floppy remote 0.5): phase 3 of the media-mount plan. MOUNT downloads
+over HTTPS (mediacore: redirects by hand, each hop and resolved address checked, DC42 size from its header, optional
+SHA-256), streams it to ESFloppy with drive commands 0x55-0x57 (staged `/.LISANET/DLOAD.PRT`, contiguous, in order,
+2 KB writes, only `/LISASTORE/<name>.dc42`), then inserts it. Confirmed on the board: Lisa Store downloaded and
+mounted catalog images (~410 KB in ~18 s). The first TLS connect can take ~7 s, longer than Lisa Store's old 5 s STATUS
+wait (Lisa Store REV T waits 25 s). ESFloppy's version string is now per build (`1.0L5`): the SD-card update otherwise
+needs LEFT+RIGHT, which the FPGA keeps for its menu (`esf_btn_block`). No clean-up of old downloads yet (same name
+replaces). ESFloppy fork `lisanet` now carries the upload commands.
+
 **Done 2026-11-29:** XIAO 0.22/0.23, the FujiNet media device `M:` (0x6D) for Lisa Store's Mount button, byte for byte as
 LisaEm's (`mediacore.*` portable + `test/test_mediacore.cpp`, `media.*` on sdlink's floppy remote). Phase 2 of
 `docs/superpowers/plans/2026-11-29-lisanet-media-mount.md`: mounts images already on ESFloppy's card (`/LISASTORE/` first,

@@ -276,6 +276,24 @@ int driveEject(uint8_t drive, bool force) {
     return call(0x53, a, 2, nullptr, 0, 1000, 1);
 }
 
+int driveUploadOpen(const String &path, uint64_t size) {
+    uint8_t a[8];
+    put64(a, size);
+    return call(0x55, a, 8, (const uint8_t *)path.c_str(), path.length(), 15000, 1);   // preAllocate scans the FAT
+}
+
+int driveUploadWrite(uint64_t offset, const uint8_t *buf, size_t n) {
+    if (n > DRIVE_UPLOAD_CHUNK) return BAD_REQUEST;
+    uint8_t a[8];
+    put64(a, offset);
+    return call(0x56, a, 8, buf, n, 2000, 1);
+}
+
+int driveUploadClose(bool abandon) {
+    uint8_t a[1] = {(uint8_t)(abandon ? 1 : 0)};
+    return call(0x57, a, 1, nullptr, 0, 5000, 1);
+}
+
 int wifiNotice(uint8_t state, const String &ssid, const String &pass, const String &addr, const String &host) {
     uint8_t a[1 + 4 * 65];
     size_t n = 0;

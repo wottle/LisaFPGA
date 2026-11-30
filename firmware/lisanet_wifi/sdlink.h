@@ -51,6 +51,14 @@ int driveStatus(DriveStatus &s);
 int driveList(const String &path, void (*fn)(const Entry &, void *), void *ctx);   // folders + images this drive takes
 int driveInsert(uint8_t drive, const String &path);   // not retried: a lost reply must not turn into "drive full"
 int driveEject(uint8_t drive, bool force);
+// Writing a downloaded image onto the card while ESFloppy is the drive (floppy remote 0.5 and later; older firmware never
+// answers, so these time out). Only "/LISASTORE/<name>.dc42". OPEN reserves size bytes contiguously (NO_CONTIGUOUS) and
+// stages it; WRITEs must come in order, at most DRIVE_UPLOAD_CHUNK bytes; CLOSE moves it onto its name, or abandons it.
+// None are retried: a repeated write would be out of order.
+static const size_t DRIVE_UPLOAD_CHUNK = 2048;
+int driveUploadOpen(const String &path, uint64_t size);
+int driveUploadWrite(uint64_t offset, const uint8_t *buf, size_t n);
+int driveUploadClose(bool abandon);
 // WiFi setup help for ESFloppy's OLED (floppy remote 0.4 and later): state 1 = the setup network is up, 2 = just
 // joined a network. One try with a short timeout: anything but ESFloppy's drive firmware simply does not answer.
 int wifiNotice(uint8_t state, const String &ssid, const String &pass, const String &addr, const String &host);

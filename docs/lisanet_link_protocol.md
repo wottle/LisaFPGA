@@ -82,7 +82,7 @@ In NORMAL mode the FPGA also connects the link to ESFloppy (FPGA builds from 202
 Lisa's floppy drive. Its drive firmware (`lisanetDrive.cpp`, ESFloppy `lisanet` branch) starts its UART once the link
 line has idled high for 200 ms and answers ONLY these commands -- the SD server's commands get no reply, so the WiFi
 board still sees "no SD server" in NORMAL. They run in ESFloppy's SD task between track requests, exactly where its
-OLED file picker runs, so they work while the Lisa is on. Nothing here writes to the card. Same frames as above.
+OLED file picker runs, so they work while the Lisa is on. Only the upload commands (0x55-0x57, floppy remote 0.5) write to the card, and only under `/LISASTORE/` and the staging file. Same frames as above.
 
 | Cmd | Name | Request payload | Response payload (after status) |
 |---|---|---|---|
@@ -91,6 +91,11 @@ OLED file picker runs, so they work while the Lisa is on. Nothing here writes to
 | 0x52 | DRIVE_INSERT | `u8 drive`, path | — Status EXISTS (drive not empty, or ejecting), UI_BUSY (9: ESFloppy's own menu is open), BAD_IMAGE (10: not an image for this drive), IN_USE (11: in the other drive), NO_CONTIGUOUS, NOT_FOUND. The client must not retry it. |
 | 0x53 | DRIVE_EJECT | `u8 drive`, `u8 force` | — A Sony always force-ejects (it has no eject button; like a long SEL press). A Twiggy ejects normally (its eject button) unless `force`. NOT_FOUND if empty. |
 | 0x54 | WIFI_NOTICE | `u8 state` (1 = the WiFi board's setup network is up, 2 = it just joined a network), then four strings, each `u8 len` + bytes: network name, network password (empty for state 2), address, web page host name | — Floppy remote 0.4 and later. ESFloppy's OLED shows how to join the setup network (a QR code alternating with written instructions) or, after a join, where the web page is. The WiFi board repeats it every ~2 s (state 2 for ~20 s, or until its setup network goes off); ESFloppy drops it 6 s after the last one, and a button press hides it until the state changes. One try, 150 ms timeout: no reply means older firmware or a Manage mode, and the WiFi board then tries only every 10 s. |
+| 0x55 | DRIVE_UPLOAD_OPEN | `u64 size`, path | — (floppy remote 0.5) Starts writing a downloaded image onto the card while ESFloppy is the drive (the XIAO's FujiNet `M:` device). Only `/LISASTORE/<name>.dc42` (a plain name: letters, digits, `.` `_` `-`), 84 bytes to 1 MB. Staged as `/.LISANET/DLOAD.PRT`, reserved contiguously first: NO_CONTIGUOUS if the card cannot. IN_USE if that image is in a drive. A new OPEN discards an unfinished upload. |
+| 0x56 | DRIVE_UPLOAD_WRITE | `u64 offset`, data (<= 2048 bytes) | `u16 written`. In order: the offset must be where the last write ended (BAD_REQUEST otherwise). NO_HANDLE without an OPEN. |
+| 0x57 | DRIVE_UPLOAD_CLOSE | `u8 abandon` | — 0: every byte written, synced, and moved onto its name, replacing an older copy that is not in a drive (IN_USE if it is). 1: discarded. An upload with no request for 30 s is discarded too, and so is a staged file found when the link comes up. |
+
+Each upload write is one card write of at most 2048 bytes in the SD task, between track requests, so a track request waits at most that long. The drive firmware's request limit is 2073 bytes and its link receive buffer 4096, so a whole request fits even while the SD task is busy; the client sends one request at a time and does not retry uploads (a repeated write would be out of order).
 
 ## FPGA control frames
 

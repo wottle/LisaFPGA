@@ -195,13 +195,14 @@ The card shows how many requests the Lisa made and a log of them, including anyt
 It answers HTTP and HTTPS (GET, POST, PUT, DELETE), the JSON parser, the network clock, and the FujiNet's status and
 adapter information. HTTPS certificates are not checked.
 
-**Mounting disk images (M:, from 0.22).** The FujiNet also answers the media device `M:` (device byte 0x6D) that
-Lisa Store's Mount button uses, byte for byte as LisaEm's emulated FujiNet does (MOUNT, EJECT, STATUS; see
-`mediacore.h`). The image goes into ESFloppy's Sony drive, so the Office System sees a real diskette insert. For now
-(phase 2 of `docs/superpowers/plans/2026-11-29-lisanet-media-mount.md`) nothing is downloaded: the image must already
-be on ESFloppy's card, with the file name at the end of its catalog URL (for example `lisafuji.dc42`). It is looked
-for in `/LISASTORE/` first, then anywhere on the card once the Insert a disk list has been read. ESFloppy must be the
-Lisa's drive (ESP32 MODE Normal). An image that is not on the card is reported to the Lisa as a failed download.
+**Mounting disk images (M:, from 0.22; downloads from 0.24).** The FujiNet also answers the media device `M:` (device
+byte 0x6D) that Lisa Store's Mount button uses, byte for byte as LisaEm's emulated FujiNet does (MOUNT, EJECT, STATUS;
+see `mediacore.h`). The board downloads the image over HTTPS, writes it onto ESFloppy's card as
+`/LISASTORE/<name>.dc42` while the Lisa runs, and inserts it in the Sony drive, so the Office System sees a real
+diskette insert. The rules are LisaEm's: https only, no local or private addresses (checked again after every redirect,
+and on the resolved address), one Disk Copy 4.2 image of at most 1 MB, and the catalog's SHA-256 when it gives one.
+Needs ESFloppy's drive firmware with floppy remote 0.5 or later (`wottle/ESFloppy`, branch `lisanet`), and ESFloppy as
+the Lisa's drive (ESP32 MODE Normal). A later download of the same name replaces the copy on the card.
 
 **Bench test**: the Serial B setting's third choice wires the board's *own* Serial B port to the XIAO instead, so a PC
 can stand in for the Lisa: `tools/lisanet_client/fujinet_test.ps1 -Port COMn` on the board's "LisaFPGA Serial B" USB
