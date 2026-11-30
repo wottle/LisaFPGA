@@ -22,12 +22,13 @@
 #include "chat.h"
 #include "chatcore.h"
 #include "drivecache.h"
+#include "media.h"
 
 namespace fujinet {
 
 // ---- Protocol constants -------------------------------------------------------------------------
 enum : uint8_t { SLIP_END = 0xC0, SLIP_ESC = 0xDB, SLIP_ESC_END = 0xDC, SLIP_ESC_ESC = 0xDD };
-enum : uint8_t { DEV_FUJINET = 0x70, DEV_CLOCK = 0x45, DEV_NET_FIRST = 0x71, DEV_NET_LAST = 0x78 };
+enum : uint8_t { DEV_FUJINET = 0x70, DEV_CLOCK = 0x45, DEV_NET_FIRST = 0x71, DEV_NET_LAST = 0x78, DEV_MEDIA = 0x6D };
 enum : uint8_t { REPLY_ACK = 0x06, REPLY_NAK = 0x15 };
 // NET_STATUS error codes (fujinet-firmware's NDEV_STATUS, Atari CIO numbering)
 enum : uint8_t { ST_SUCCESS = 1, ST_EOF = 136, ST_GENERAL = 144, ST_NOT_IMPLEMENTED = 146, ST_INVALID_SPEC = 165,
@@ -703,6 +704,16 @@ static void netDevice(const Packet &pk) {
     }
 }
 
+// ---- The media device M: (0x6D): disk images into ESFloppy's Sony drive (media.h) ------------------
+static void mediaDevice(const Packet &pk) {
+    std::vector<uint8_t> r;
+    bool ok = media::handle(pk.command, pk.data, pk.dataLen, r);
+    String l = media::takeLog();
+    if (l.length()) logf("%s", l.c_str());
+    if (!ok) { unknown(pk); return; }
+    ack(pk, r.data(), r.size());
+}
+
 // ---- Receive ------------------------------------------------------------------------------------
 static uint8_t frame[MAX_PACKET];
 static size_t frameLen = 0;
@@ -719,6 +730,7 @@ static void handleFrame() {
     if (pk.device == DEV_FUJINET) fujiDevice(pk);
     else if (pk.device == DEV_CLOCK) clockDevice(pk);
     else if (pk.device >= DEV_NET_FIRST && pk.device <= DEV_NET_LAST) netDevice(pk);
+    else if (pk.device == DEV_MEDIA) mediaDevice(pk);
     else unknown(pk);
 }
 
@@ -794,6 +806,12 @@ void poll() {
         while (port->available()) { lastByteMs = millis(); rxByte(port->read()); }
     }
     if (speedSwitch && (int32_t)(millis() - speedSwitchAt) >= 0 && !inFrame) applySpeedSwitch();   // no CLOSE came
+    if (!(inFrame && frameLen)) {                       // a MOUNT's insert, after its reply, never mid-packet (an END
+                                                        // also opens the next frame, so inFrame alone stays true)
+        media::poll();
+        String l = media::takeLog();
+        if (l.length()) logf("%s", l.c_str());
+    }
     // Learn whether the FPGA has Serial B on J21 (the web page reports it too, every few seconds while open). Only
     // between packets, and quickly: one attempt, so an FPGA without the control channel costs at most ~0.4 s a minute.
     uint32_t now = millis();

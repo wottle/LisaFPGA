@@ -195,6 +195,14 @@ The card shows how many requests the Lisa made and a log of them, including anyt
 It answers HTTP and HTTPS (GET, POST, PUT, DELETE), the JSON parser, the network clock, and the FujiNet's status and
 adapter information. HTTPS certificates are not checked.
 
+**Mounting disk images (M:, from 0.22).** The FujiNet also answers the media device `M:` (device byte 0x6D) that
+Lisa Store's Mount button uses, byte for byte as LisaEm's emulated FujiNet does (MOUNT, EJECT, STATUS; see
+`mediacore.h`). The image goes into ESFloppy's Sony drive, so the Office System sees a real diskette insert. For now
+(phase 2 of `docs/superpowers/plans/2026-11-29-lisanet-media-mount.md`) nothing is downloaded: the image must already
+be on ESFloppy's card, with the file name at the end of its catalog URL (for example `lisafuji.dc42`). It is looked
+for in `/LISASTORE/` first, then anywhere on the card once the Insert a disk list has been read. ESFloppy must be the
+Lisa's drive (ESP32 MODE Normal). An image that is not on the card is reported to the Lisa as a failed download.
+
 **Bench test**: the Serial B setting's third choice wires the board's *own* Serial B port to the XIAO instead, so a PC
 can stand in for the Lisa: `tools/lisanet_client/fujinet_test.ps1 -Port COMn` on the board's "LisaFPGA Serial B" USB
 port. The board's SERIAL B SOURCE switch must be at USB for that, since it chooses where Serial B's receive line comes
@@ -241,6 +249,9 @@ on the page and add the new root to `chat_roots.h`.
 
 Host tests for the conversion, history and request code: `g++ -std=c++17 -Wall -I.. test/test_chatcore.cpp chatcore.cpp -o
 /tmp/test_chatcore && /tmp/test_chatcore` from this folder (`chat.cpp` is the part that needs the board).
+
+Host tests for the M: device's protocol: `g++ -std=c++17 -Wall -I.. test/test_mediacore.cpp mediacore.cpp -o
+/tmp/test_mediacore && /tmp/test_mediacore` from this folder (`media.cpp` is the part that needs the board).
 
 ## Updating over WiFi
 

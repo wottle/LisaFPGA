@@ -17,5 +17,7 @@ void noteMode(uint8_t espMode);   // from any fresh FPGA status: 0 Normal, 1/2 a
 void noteDriveType(uint8_t emulMode, bool twiggy);   // from a drive status reply
 void rescan();                    // forget the list and read the card again
 String json();                    // {"state":"ready|scanning|waiting|off","folders":n,"images":[{"p":path,"s":size},...]}
+// An image by file name (any folder, ignoring case), once the list is read. For the M: device (media.cpp).
+bool find(const String &fileName, String &path, uint64_t &size);
 
 }  // namespace drivecache

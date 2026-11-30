@@ -9,7 +9,7 @@
 // What is answered: the FujiNet device (0x70: WiFi status and enabled, adapter config, SSID, status, device test,
 // reset), the clock (0x45: every read format, setting the time zone) and network units N1-N8 (0x71-0x78: HTTP and
 // HTTPS GET, POST, PUT and DELETE; status, read, write, close; translation; the JSON parser with JSON-pointer queries;
-// login and password). Anything else is NAKed and logged, so a Lisa program's needs show up on the web page.
+// login and password) and the media device M: (0x6D: disk images into ESFloppy's Sony drive, media.h). Anything else is NAKed and logged, so a Lisa program's needs show up on the web page.
 #pragma once
 #include <Arduino.h>
 

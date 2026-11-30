@@ -72,6 +72,13 @@ on a JTAG load: splash, menu, highlight, settings, adjust readout, ESFloppy igno
   draws the gear splash (1 s, or until a press), the menu (values worded as on the TV), or the adjust readout;
   `ui.cpp` skips its own buttons/screen while the copy is showing (dropped after 800 ms without frames).
 
+**Done 2026-11-29:** XIAO 0.22/0.23, the FujiNet media device `M:` (0x6D) for Lisa Store's Mount button, byte for byte as
+LisaEm's (`mediacore.*` portable + `test/test_mediacore.cpp`, `media.*` on sdlink's floppy remote). Phase 2 of
+`docs/superpowers/plans/2026-11-29-lisanet-media-mount.md`: mounts images already on ESFloppy's card (`/LISASTORE/` first,
+then the drive cache), no download yet. 0.22 never inserted (the insert waited for `!inFrame`, which stays true after
+the first packet); 0.23 waits for `!(inFrame && frameLen)`. Confirmed on the board: Lisa Store mounted its own image
+and set itself aside. The older `!inFrame` checks (speed-switch fallback, FPGA status check) have the same flaw; untouched.
+
 **Done 2026-10-26 .. 11-02:** XIAO 0.16 (Lisa programs set the FujiNet speed), 0.17 (Insert a disk list cached),
 0.18 (AI chat timeout fix), each installed over WiFi by the user and confirmed before committing. **Prebuilt XIAO
 images** now live in `firmware/lisanet_wifi/release/` (`abaa663`): `lisanet_wifi.ino.bin` (for Install update) and
