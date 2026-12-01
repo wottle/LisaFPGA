@@ -23,6 +23,9 @@
 #include "chatcore.h"
 #include "drivecache.h"
 #include "media.h"
+#include "feedcore.h"
+#include "chat_roots.h"
+#include "feed_roots.h"
 
 namespace fujinet {
 
@@ -44,6 +47,7 @@ static Preferences nvs;
 static bool isRouted = false;
 static uint32_t curBaud = 9600;
 static String tzMain = "UTC0", tzAlt;
+static String feedBase = feedcore::DEFAULT_FEED;   // Lisa Store's catalog feed (feedcore.h), answered at /lisastore
 static uint32_t packets = 0, naks = 0;
 static uint32_t lastByteMs = 0, lastCheckMs = 0, checkEvery = 3000;
 
@@ -287,6 +291,7 @@ struct Unit {
     uint8_t httpMode = 0;           // SET_HTTP_MODE: 0 body, 1 collect headers, 2 get headers, 3 set headers, 4 post data
     String headers;                 // "Name: value" lines WRITE gave in mode 3, sent with the request
     bool ownConfig = false;         // a POST to this board's own /config page (the FujiNet settings form), answered here
+    bool ownFeed = false;           // a GET of this board's own /lisastore: which catalog feed Lisa Store should read
 };
 static Unit units[8];
 
@@ -342,24 +347,27 @@ static bool validBaud(uint32_t b) {
     return b == 1200 || b == 2400 || b == 4800 || b == 9600 || b == 19200 || b == 38400 || b == 57600 || b == 115200;
 }
 
-static bool isOwnConfigUrl(const String &url) {
-    if (!url.startsWith("http://")) return false;
+// The path of a URL that points at this board itself (http, port 80), or "" for any other URL
+static String ownPath(const String &url) {
+    if (!url.startsWith("http://")) return "";
     String rest = url.substring(7);
     int slash = rest.indexOf('/');
     String host = slash < 0 ? rest : rest.substring(0, slash);
     String path = slash < 0 ? String("/") : rest.substring(slash);
     int colon = host.indexOf(':');
     if (colon >= 0) {
-        if (host.substring(colon + 1) != "80") return false;
+        if (host.substring(colon + 1) != "80") return "";
         host = host.substring(0, colon);
     }
     host.toLowerCase();
     int q = path.indexOf('?');
     if (q >= 0) path = path.substring(0, q);
-    if (path != "/config") return false;
-    return host == WiFi.localIP().toString() || host == MDNS_NAME || host == MDNS_NAME ".local" || host == "localhost" ||
-           host == "127.0.0.1";
+    bool own = host == WiFi.localIP().toString() || host == MDNS_NAME || host == MDNS_NAME ".local" || host == "localhost" ||
+               host == "127.0.0.1";
+    return own ? path : String("");
 }
+static bool isOwnConfigUrl(const String &url) { return ownPath(url) == "/config"; }
+static bool isOwnFeedUrl(const String &url) { return ownPath(url) == "/lisastore"; }
 
 static String formDecode(const String &s) {
     String o;
@@ -423,9 +431,29 @@ static void perform(Unit &u, int n) {
     if (u.performed) return;
     u.performed = true;
     if (u.ownConfig) { ownConfig(u, n); return; }
+    if (u.ownFeed) {                                    // Lisa Store asks which catalog feed to read (feedcore.h)
+        std::string t = feedcore::reply(feedBase.c_str());
+        if (u.trans >= 1 && u.trans <= 3) replaceAll(t, "\n", u.eol);
+        u.rx = t;
+        u.err = ST_SUCCESS;
+        u.done = true;
+        logf("N%d: told the Lisa the catalog feed is %s", n, feedBase.c_str());
+        return;
+    }
     if (WiFi.status() != WL_CONNECTED) { u.err = ST_NOT_CONNECTED; u.done = true; logf("N%d: no WiFi", n); return; }
     bool tls = u.url.startsWith("https://");
-    if (tls) { auto *c = new WiFiClientSecure(); c->setInsecure(); u.client = c; }   // no certificate store here
+    // The Lisa Store catalog feed's host is checked against pinned roots (Google Trust Services + Let's Encrypt): its
+    // catalog's SHA-256s vouch for every image, so it must be the real one. Other hosts are not checked (no
+    // certificate store here), as before.
+    bool feedHost = tls && feedcore::sameHost(u.url.c_str(), feedBase.c_str());
+    if (tls) {
+        auto *c = new WiFiClientSecure();
+        if (feedHost) {
+            static String roots = String(CHAT_ROOTS) + ISRG_ROOTS;
+            c->setCACert(roots.c_str());
+        } else c->setInsecure();
+        u.client = c;
+    }
     else u.client = new WiFiClient();
     u.http = new HTTPClient();
     u.http->useHTTP10(true);                            // no chunked encoding: the body streams as sent
@@ -446,6 +474,8 @@ static void perform(Unit &u, int n) {
     u.tx.clear();
     u.err = httpError(code);
     logf("N%d: %s %s -> %d", n, u.method.c_str(), u.url.c_str(), code);
+    if (code < 0 && feedHost)
+        logf("N%d: the catalog feed's certificate could not be checked (wrong or untrusted server, or the clock is not set)", n);
     if (u.err != ST_SUCCESS) { u.done = true; release(u); return; }
     u.remaining = u.http->getSize();
     u.stream = u.http->getStreamPtr();
@@ -588,8 +618,9 @@ static void netDevice(const Packet &pk) {
             }
             u.open = true;
             u.ownConfig = isOwnConfigUrl(u.url);
+            u.ownFeed = isOwnFeedUrl(u.url);
             logf("N%d: OPEN %s mode %u trans %u%s", n, u.url.c_str(), u.mode, u.trans,
-                 u.ownConfig ? " (this board's FujiNet settings)" : "");
+                 u.ownConfig ? " (this board's FujiNet settings)" : u.ownFeed ? " (this board's Lisa Store feed)" : "");
             ack(pk);
             break;
         }
@@ -756,6 +787,7 @@ void begin(HardwareSerial &p) {
     nvs.begin("fujinet", false);
     curBaud = nvs.getUInt("baud", 9600);
     tzMain = nvs.getString("tz", "UTC0");
+    feedBase = nvs.getString("feed", feedcore::DEFAULT_FEED);
     setenv("TZ", tzMain.c_str(), 1);
     tzset();
 }
@@ -784,8 +816,21 @@ void setBaud(uint32_t b) {
 void save() {
     if (nvs.getUInt("baud", 9600) != curBaud) nvs.putUInt("baud", curBaud);
     if (nvs.getString("tz", "UTC0") != tzMain) nvs.putString("tz", tzMain);
+    if (nvs.getString("feed", feedcore::DEFAULT_FEED) != feedBase) nvs.putString("feed", feedBase);
 }
-bool unsaved() { return nvs.getUInt("baud", 9600) != curBaud || nvs.getString("tz", "UTC0") != tzMain; }
+bool unsaved() {
+    return nvs.getUInt("baud", 9600) != curBaud || nvs.getString("tz", "UTC0") != tzMain ||
+           nvs.getString("feed", feedcore::DEFAULT_FEED) != feedBase;
+}
+
+String feed() { return feedBase; }
+bool setFeed(const String &base) {
+    std::string b = base.length() ? feedcore::normalize(base.c_str()) : std::string(feedcore::DEFAULT_FEED);
+    if (b.empty()) return false;
+    feedBase = b.c_str();
+    logf("Lisa Store catalog feed: %s", feedBase.c_str());
+    return true;
+}
 
 String timeZone() { return tzMain; }
 void setTimeZone(const String &tz) {
@@ -842,7 +887,7 @@ String infoJson() {
     if (tm.tm_year >= 120) strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", &tm);
     else strcpy(ts, "not set yet (no NTP answer)");
     String o = "{\"routed\":" + String(isRouted ? "true" : "false") + ",\"baud\":" + String(curBaud) + ",\"tz\":\"" +
-               jsonEsc(tzMain) + "\",\"unsaved\":" + String(unsaved() ? "true" : "false") + ",\"time\":\"" + ts + "\",\"packets\":" + String(packets) + ",\"naks\":" +
+               jsonEsc(tzMain) + "\",\"feed\":\"" + jsonEsc(feedBase) + "\",\"unsaved\":" + String(unsaved() ? "true" : "false") + ",\"time\":\"" + ts + "\",\"packets\":" + String(packets) + ",\"naks\":" +
                String(naks) + ",\"log\":[";
     for (int i = 0; i < logCount; i++) o += String(i ? "," : "") + "\"" + jsonEsc(logLines[i]) + "\"";
     return o + "]}";

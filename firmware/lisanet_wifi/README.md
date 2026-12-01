@@ -199,6 +199,15 @@ adapter information. HTTPS certificates are not checked.
 ESProFile, as they last reported it: ESFloppy in Normal mode or while its files are managed, ESProFile only while its
 files are managed. The last version seen is kept across restarts.
 
+**Lisa Store catalog (from 0.27).** The FujiNet card's *Lisa Store catalog* field says where Lisa Store reads its
+list of software: any https base with `lisa/catalog.txt` and `lisa/app/<slug>.txt` under it (default
+`https://lisa-feed.wottle.com`, the catalog's static copy in R2, rewritten on every change; a static copy in a GitHub repository works, made with LisaCatalog's `feed:export`).
+Lisa Store asks the board for it with a GET of `http://<board>/lisastore`, which the board answers itself
+(`LSFEED 1`, then the base). Trust sits on the feed: N: requests to the feed's host check its certificate against
+pinned roots (Google Trust Services, as for AI chat, plus Let's Encrypt; `feed_roots.h`), and the M: device refuses
+an image without a SHA-256 (reply 6), so the catalog's SHA-256 vouches for every image wherever it is hosted. Other
+N: hosts are not checked, as before. Kept with the card's other settings by Save settings.
+
 **Mounting disk images (M:, from 0.22; downloads from 0.24).** The FujiNet also answers the media device `M:` (device
 byte 0x6D) that Lisa Store's Mount button uses, byte for byte as LisaEm's emulated FujiNet does (MOUNT, EJECT, STATUS;
 see `mediacore.h`). The board downloads the image over HTTPS, writes it onto ESFloppy's card as
@@ -255,7 +264,8 @@ on the page and add the new root to `chat_roots.h`.
 Host tests for the conversion, history and request code: `g++ -std=c++17 -Wall -I.. test/test_chatcore.cpp chatcore.cpp -o
 /tmp/test_chatcore && /tmp/test_chatcore` from this folder (`chat.cpp` is the part that needs the board).
 
-Host tests for the M: device's protocol: `g++ -std=c++17 -Wall -I.. test/test_mediacore.cpp mediacore.cpp -o
+Host tests for the catalog feed rules: `g++ -std=c++17 -Wall -I.. test/test_feedcore.cpp feedcore.cpp mediacore.cpp -o
+/tmp/test_feedcore && /tmp/test_feedcore`. Host tests for the M: device's protocol: `g++ -std=c++17 -Wall -I.. test/test_mediacore.cpp mediacore.cpp -o
 /tmp/test_mediacore && /tmp/test_mediacore` from this folder (`media.cpp` is the part that needs the board).
 
 ## Updating over WiFi

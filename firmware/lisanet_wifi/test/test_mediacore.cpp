@@ -463,6 +463,20 @@ int main() {
         CHECK(m.state() == STATE_IDLE && h.asked.empty());
     }
 
+    // ---- requireSha (the LisaNet board): a MOUNT without a SHA-256 is refused before anything is fetched ----
+    {
+        FakeDrive d; FakeHttp h; Media m(d, h, true);
+        Bytes img = dc42(1024, 24);
+        h.answers[URL].body = img;
+        CHECK(mountUrl(m, URL) == MOUNT_NEED_SHA);
+        CHECK(MOUNT_NEED_SHA == 6);
+        CHECK(m.state() == STATE_IDLE && h.asked.empty());
+        CHECK(mountUrl(m, URL, "abc") == MOUNT_BAD_REQUEST);                 // a malformed one is still a bad request
+        CHECK(mountUrl(m, URL, shaOf(img)) == MOUNT_STARTED);                // with one, as before
+        run(m);
+        CHECK(m.state() == STATE_MOUNTED);
+    }
+
     // ---- not three strings: NAK ----
     {
         FakeDrive d; FakeHttp h; Media m(d, h);

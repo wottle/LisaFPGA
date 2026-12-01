@@ -26,7 +26,9 @@ uint32_t baud();
 void setBaud(uint32_t b);           // applies at once; kept only by save()
 String timeZone();
 void setTimeZone(const String &tz); // POSIX TZ for the clock device; applies at once, kept only by save()
-void save();                        // keep the baud rate and time zone in NVS: the web page's Save settings
+String feed();                      // Lisa Store's catalog feed base (feedcore.h), answered at http://<board>/lisastore
+bool setFeed(const String &base);   // empty = the default; false if not a valid feed. Applies at once, kept by save()
+void save();                        // keep the baud rate, time zone and feed in NVS: the web page's Save settings
 bool unsaved();                     // either differs from what is kept
 
 String infoJson();                  // {"routed","baud","tz","unsaved","time","packets","naks","log":[...]}

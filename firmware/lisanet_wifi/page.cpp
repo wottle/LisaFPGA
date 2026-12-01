@@ -97,10 +97,15 @@ menu calls them WIFI FDD and WIFI HDD.)</div></div>
 <option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select></div>
 <div class="row"><label class="k" for="fnTz">Time zone</label><input id="fnTz" size="26" placeholder="UTC0"><button id="fnTzB">Set</button></div>
 <div class="row"><label class="k">Clock</label><span id="fnTime">-</span></div>
+<div class="row"><label class="k" for="fnFeed">Lisa Store catalog</label><input id="fnFeed" size="42" placeholder="https://lisa-feed.wottle.com"><button id="fnFeedB">Set</button></div>
 <div class="mut">For Lisa programs written for an RS-232 FujiNet, such as LisaFuji: web pages over HTTP and HTTPS, JSON, the network
 clock. Serial B shares the WiFi board's two serial wires with the Serial A modem, so while it is on, Serial A is its own port
 again. The time zone is in POSIX form (e.g. EST5EDT,M3.2.0,M11.1.0). Like the other settings, these apply at once and are
-kept across a power cycle only after Save settings.</div>
+kept across a power cycle only after Save settings.
+The Lisa Store catalog is where Lisa Store reads its list of software: any https address with <b>lisa/catalog.txt</b> and
+<b>lisa/app/</b> under it, such as a copy in a GitHub repository (https://raw.githubusercontent.com/<i>you</i>/<i>repo</i>/main).
+Empty means the default. The board checks that server's certificate (Google Trust Services or Let's Encrypt), and only
+mounts images whose catalog entry has a SHA-256, so the catalog vouches for every image wherever it is hosted.</div>
 <div class="row"><span class="mut" id="fnStat"></span></div>
 <pre id="fnLog" class="mut" style="white-space:pre-wrap;font-size:12px;margin:4px 0 0"></pre></div>
 <div class="card sb" hidden><h3>AI chat (for Lisa programs)</h3>
@@ -309,8 +314,8 @@ function render(s){
 async function frefresh(){try{const s=await fpga('/api/fpga');fst=s;render(s);}catch(e){msg(e.message,1);$('tabF').hidden=false;}drefresh();
  if(fst&&fst.version>=3){fninfo();if(!chLoaded)chinfo();}}
 // FujiNet card: the adapter's own settings and what the Lisa has been asking for
-function fnshow(i){if(document.activeElement!==$('fnBaud'))$('fnBaud').value=i.baud;if(document.activeElement!==$('fnTz'))$('fnTz').value=i.tz;
- $('fnTime').textContent=i.time+(i.unsaved?'  (baud rate or time zone not saved yet)':'');
+function fnshow(i){if(document.activeElement!==$('fnBaud'))$('fnBaud').value=i.baud;if(document.activeElement!==$('fnTz'))$('fnTz').value=i.tz;if(document.activeElement!==$('fnFeed'))$('fnFeed').value=i.feed||'';
+ $('fnTime').textContent=i.time+(i.unsaved?'  (baud rate, time zone or catalog feed not saved yet)':'');
  $('fnStat').textContent=(i.routed?'Active':'Not active (Serial B is on its own port)')+' - '+i.packets+' requests, '+i.naks+' refused';
  $('fnLog').textContent=i.log.slice().reverse().join('\n');}
 async function fninfo(){try{fnshow(await fpga('/api/fujinet'));}catch(e){}}
@@ -384,6 +389,7 @@ $('sFn').onchange=()=>fdo(async()=>{await fset(13,+$('sFn').value);
   v===2?'Bench test: a PC on the board\x27s Serial B USB port now talks to the FujiNet adapter, and the Lisa\x27s Serial B is idle. Not saved.':'Serial B is back on its own port.');});
 $('fnBaud').onchange=()=>fnset('baud='+$('fnBaud').value);
 $('fnTzB').onclick=()=>fnset('tz='+encodeURIComponent($('fnTz').value));
+$('fnFeedB').onclick=()=>fnset('feed='+encodeURIComponent($('fnFeed').value));
 $('bNmi').onclick=()=>{if(confirm('Press the NMI button? As with the real one, what happens depends on what the Lisa is running, and it may crash.'))
   fdo(async()=>{await fpga('/api/fpga/action?a=nmi',{method:'POST'});msg('NMI pressed.');});};
 $('bSave').onclick=()=>fdo(async()=>{await fpga('/api/fpga/action?a=save',{method:'POST'});await frefresh();msg('Settings saved to flash.');});

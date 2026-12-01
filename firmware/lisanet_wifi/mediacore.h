@@ -6,7 +6,8 @@
 // The commands and every reply byte match LisaEm's M: device (fujibus.h / fujibus.c in wottle/lisaem, branch
 // fuji-media), which Lisa Store already speaks:
 //   'M' 0x4D MOUNT   data "<format>\0<sha256 hex or empty>\0<https url>\0"   -> ACK + 1 byte MOUNT_*, or NAK if the data
-//                    is not three strings. Only STARTED means the image is on its way: poll STATUS.
+//                    is not three strings. Only STARTED means the image is on its way: poll STATUS. With requireSha
+//                    (the LisaNet board), a MOUNT without a SHA-256 gets MOUNT_NEED_SHA (6), which LisaEm never sends.
 //   'E' 0x45 EJECT                                                            -> ACK + 1 byte EJECT_*. OK = eject asked
 //                    for: poll STATUS until disk_in_drive is 0 before the next MOUNT.
 //   'S' 0x53 STATUS                                                           -> ACK + state, error, disk_in_drive,
@@ -31,7 +32,8 @@ namespace mediacore {
 
 enum : uint8_t { CMD_MOUNT = 0x4D, CMD_EJECT = 0x45, CMD_STATUS = 0x53 };
 enum : uint8_t { MOUNT_STARTED = 0, MOUNT_DISK_PRESENT = 1, MOUNT_BUSY = 2, MOUNT_BAD_REQUEST = 3,
-                 MOUNT_BAD_FORMAT = 4, MOUNT_UNSUPPORTED = 5 };
+                 MOUNT_BAD_FORMAT = 4, MOUNT_UNSUPPORTED = 5,
+                 MOUNT_NEED_SHA = 6 };   // requireSha and the MOUNT gave none (LisaNet only; LisaEm never sends it)
 enum : uint8_t { STATE_IDLE = 0, STATE_DOWNLOADING = 1, STATE_MOUNTED = 2, STATE_ERROR = 3 };
 enum : uint8_t { ERR_NONE = 0, ERR_DOWNLOAD = 1, ERR_TOO_BIG = 2, ERR_NOT_DC42 = 3, ERR_SHA256 = 4, ERR_INSERT = 5,
                  ERR_INTERRUPTED = 6 };
@@ -92,7 +94,9 @@ private:
 
 class Media {
 public:
-    Media(Drive &d, Http &h) : drive(d), http(h) {}
+    // requireSha: refuse a MOUNT that gives no SHA-256 (MOUNT_NEED_SHA). The LisaNet board sets it: it checks the
+    // catalog feed's certificate, not the image hosts', so the catalog's SHA-256 is what vouches for an image.
+    Media(Drive &d, Http &h, bool requireSha = false) : drive(d), http(h), needSha(requireSha) {}
     // One packet's command and data. Returns false for a NAK; otherwise reply holds the ACK's data.
     bool handle(uint8_t cmd, const uint8_t *data, size_t n, std::vector<uint8_t> &reply);
     // Call often (the firmware's loop), with the time in ms: does the next piece of a MOUNT. True when it did something.
@@ -106,6 +110,7 @@ private:
     enum Phase { P_NONE, P_CONNECT, P_HEADER, P_BODY, P_FINISH };
     Drive &drive;
     Http &http;
+    bool needSha;
     uint8_t st = STATE_IDLE, err = ERR_NONE;
     Phase phase = P_NONE;
     std::string url, sha, imgName, path;

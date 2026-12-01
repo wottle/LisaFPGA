@@ -240,6 +240,7 @@ uint8_t Media::mount(const uint8_t *data, size_t n, bool &nak) {
         logLine = "M: refusing url (https only, no local or private addresses)";
         return MOUNT_BAD_REQUEST;
     }
+    if (needSha && sh.empty()) { logLine = "M: refusing a MOUNT without a SHA-256 (the catalog entry needs one)"; return MOUNT_NEED_SHA; }
     if (phase != P_NONE) { logLine = "M: MOUNT while busy"; return MOUNT_BUSY; }
     int in = drive.diskIn();
     if (in < 0) { logLine = "M: the floppy drive does not answer"; return MOUNT_UNSUPPORTED; }

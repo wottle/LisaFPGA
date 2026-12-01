@@ -482,6 +482,11 @@ static void handleFujinetSet() {
         }
         fujinet::setTimeZone(tz);
     }
+    if (server.hasArg("feed") && !fujinet::setFeed(server.arg("feed"))) {
+        server.send(400, "application/json",
+                    "{\"error\":\"The catalog feed must be an https address on the internet, with a plain path (no ? or #)\"}");
+        return;
+    }
     server.send(200, "application/json", fujinet::infoJson());
 }
 

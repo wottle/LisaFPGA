@@ -72,13 +72,18 @@ on a JTAG load: splash, menu, highlight, settings, adjust readout, ESFloppy igno
   draws the gear splash (1 s, or until a press), the menu (values worded as on the TV), or the adjust readout;
   `ui.cpp` skips its own buttons/screen while the copy is showing (dropped after 800 ms without frames).
 
+**Done 2026-11-30 (phase 3b):** XIAO 0.28 (0.27 never installed), confirmed on the board with the current Lisa Store:
+the FujiNet card's *Lisa Store catalog* feed (`feedcore.*`, NVS "feed", default `https://lisa-feed.wottle.com`, the
+catalog's static copy in R2), answered to Lisa Store at `http://<board>/lisastore` (`LSFEED 1` + base); N: requests to
+the feed's host check its certificate against GTS R1/R4 (`chat_roots.h`) + ISRG X1/X2 (`feed_roots.h`); M: requires a
+SHA-256 (reply 6). Other N: hosts stay unchecked.
+
 **Done 2026-11-30 (later):** XIAO 0.25/0.26 + ESFloppy 1.0L5a/1.0L5b, confirmed on the board. Security fixes from a review:
 the URL's host ends at the first '/' (as HTTPClient reads it; `https://good.com?@evil/x` was a parser differential),
 and downloads no longer use HTTPClient: media.cpp connects to the exact IP addressOk() checked (SNI = host) and writes
 an HTTP/1.0 request from `mediacore::splitHttps()`. ESFloppy's DRIVE_INSERT takes only plain paths (one spelling per
 file) and its in-use checks ignore case. New Drive firmware card (`fwseen.*`, `/api/drivefw`): ESFloppy's and
 ESProFile's versions as last reported, kept in NVS. ESFloppy's SD server HELLO now reports its real version.
-Next: phase 3b, a trusted user-chosen catalog feed (plan doc).
 
 **Done 2026-11-30:** XIAO 0.24 + ESFloppy 1.0L5 (floppy remote 0.5): phase 3 of the media-mount plan. MOUNT downloads
 over HTTPS (mediacore: redirects by hand, each hop and resolved address checked, DC42 size from its header, optional

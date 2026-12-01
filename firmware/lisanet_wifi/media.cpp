@@ -136,7 +136,7 @@ struct EspHttp : mediacore::Http {
 
 static EsDrive drive;
 static EspHttp net;
-static mediacore::Media dev(drive, net);
+static mediacore::Media dev(drive, net, true);   // a SHA-256 is required: the trusted feed vouches for images
 static String pendingLog;
 
 static void noteLog() {
