@@ -429,19 +429,19 @@ static void handleFpgaStatus() {
     fpgactl::Status s;
     int st = fpgactl::status(s);
     if (st != fpgactl::OK) { sendFpgaResult(st); return; }
-    char o[700];
+    char o[900];
     snprintf(o, sizeof o,
              "{\"version\":%u,\"videoMode\":%u,\"has1024\":%s,\"modeUserSet\":%s,\"hOff\":%u,\"hLim\":%u,\"vOff\":%u,"
              "\"vLim\":%u,\"contrast\":%s,\"contrastJumper\":%s,\"speedUserSet\":%s,\"speedIdx\":%u,\"lisaOn\":%s,"
              "\"espMode\":%u,\"saved\":%s,\"saving\":%s,\"rom3A\":%s,\"tempC\":%.1f,\"hasMachine\":%s,"
              "\"scanlines\":%s,\"scanlinesJumper\":%s,\"inverse\":%s,\"inverseJumper\":%s,\"rom3ASwitch\":%s,"
-             "\"twiggy\":%s,\"twiggySwitch\":%s,\"ram\":%u,\"ramSwitch\":%u,\"ramUserSet\":%s,\"serialB\":%u,\"tvMenu\":%s}",
+             "\"twiggy\":%s,\"twiggySwitch\":%s,\"ram\":%u,\"ramSwitch\":%u,\"ramUserSet\":%s,\"serialB\":%u,\"tvMenu\":%s,\"nativeOn\":%s,\"nativeRestart\":%s}",
              s.version, s.videoMode, s.has1024 ? "true" : "false", s.modeUserSet ? "true" : "false", s.hOff, s.hLim,
              s.vOff, s.vLim, s.contrast ? "true" : "false", s.contrastJumper ? "true" : "false",
              s.speedUserSet ? "true" : "false", s.speedIdx, s.lisaOn ? "true" : "false", s.espMode,
              s.saved ? "true" : "false", s.saving ? "true" : "false", s.rom3A ? "true" : "false", s.tempC,
              B(s.hasMachine), B(s.scanlines), B(s.scanlinesJumper), B(s.inverse), B(s.inverseJumper), B(s.rom3ASwitch),
-             B(s.twiggy), B(s.twiggySwitch), s.ram, s.ramSwitch, B(s.ramUserSet), s.serialB, B(s.tvMenu));
+             B(s.twiggy), B(s.twiggySwitch), s.ram, s.ramSwitch, B(s.ramUserSet), s.serialB, B(s.tvMenu), B(s.nativeOn), B(s.nativeRestart));
     if (s.version >= 3) fujinet::noteRouted(s.serialB != 0);
     drivecache::noteMode(s.espMode);
     server.send(200, "application/json", o);
@@ -450,7 +450,7 @@ static void handleFpgaStatus() {
 static void handleFpgaSet() {
     if (!authorized()) return;
     long reg = server.arg("reg").toInt(), value = server.arg("value").toInt();
-    if (reg < 1 || reg == 7 || reg > 14 || value < 0 || value > 2047) { sendFpgaResult(fpgactl::BAD_REQUEST); return; }
+    if (reg < 1 || reg == 7 || reg > 15 || value < 0 || value > 2047) { sendFpgaResult(fpgactl::BAD_REQUEST); return; }
     int s = fpgactl::set((uint8_t)reg, (uint16_t)value);
     if (s == fpgactl::OK && reg == fpgactl::REG_ESPMODE) lastGood = 0;   // a different SD server (or none) now
     if (s == fpgactl::OK && reg == fpgactl::REG_ESPMODE) drivecache::noteMode((uint8_t)value);

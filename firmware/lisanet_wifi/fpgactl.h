@@ -30,6 +30,7 @@ struct Status {
     uint8_t serialB;                                    // version 3: Serial B to this board: 0 no, 1 the SCC's (FujiNet),
                                                         // 2 bench test (the real Serial B port wired to this board)
     bool tvMenu;                                        // version 4: the on-screen menu is drawn on the TV (else OLED only)
+    bool nativeOn, nativeRestart;                       // version 5: NATIVE 1440X720 on; changed with the Lisa on (restart it)
 };
 
 int status(Status &s, int attempts = 3);

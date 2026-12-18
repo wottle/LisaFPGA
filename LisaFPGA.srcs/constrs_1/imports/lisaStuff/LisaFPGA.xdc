@@ -671,3 +671,11 @@ set_property -dict {PACKAGE_PIN C6 IOSTANDARD LVCMOS33} [get_ports CPU_ROM_SEL]
 set_property -dict {PACKAGE_PIN F5 IOSTANDARD LVCMOS33} [get_ports IO_ROM_SEL]
 
 
+## Native 1440x720 desktop (big_desktop.sv; LisaFPGA fork). Synchronisers only: the menu setting, the offer and the
+## RAM size cross into DOTCK, and the big-screen-on flag and the inverse-video level cross into clk_pixel. All change at
+## human speed. The screen copy itself is an XPM block RAM with independent clocks, so nothing crosses through it.
+set_false_path -to [get_cells -quiet big_screen/native_en_int_reg]
+set_false_path -to [get_cells -quiet big_screen/offer_int_reg]
+set_false_path -to [get_cells -quiet {big_screen/ram_sel_int_reg[*]}]
+set_false_path -to [get_cells -quiet lisa_hdmi_output/big_on_int_reg]
+set_false_path -to [get_cells -quiet lisa_hdmi_output/big_invid_int_reg]

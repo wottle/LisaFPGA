@@ -13,7 +13,7 @@
 // (FCS_B=L13, D00_MOSI=K17, D01_DIN=K18 on this part), but CCLK is NOT a user pin -- it can
 // only be driven through the STARTUPE2 primitive's USRCCLKO port, which is the whole reason
 // that primitive is instantiated here. Single-bit SPI throughout: quad only matters for fast
-// configuration, and we are moving 16 bytes.
+// configuration, and we are moving 20 bytes.
 //
 // Clocking: runs off the stable 125MHz sysclk, deliberately NOT the pixel clock, whose
 // frequency changes with video mode. SCK is sysclk/8 (~15.6MHz), well inside the 50MHz limit
@@ -36,8 +36,8 @@ module settings_flash #(
     output logic        load_done,    // pulses when a load finishes (check load_valid)
     output logic        load_valid,   // magic and checksum both matched
 
-    input  logic [79:0] settings_in,  // 10 payload bytes, byte 0 in the low 8 bits
-    output logic [79:0] settings_out,
+    input  logic [87:0] settings_in,  // 10 payload bytes, byte 0 in the low 8 bits, then the extension flags byte
+    output logic [87:0] settings_out, // [87:80] is 0 when the block has no valid extension (an older block)
     output logic [23:0] jedec_id,    // 0xEF4018 on a healthy W25Q128JV -- proof the SPI link works
     // Live diagnostic word, shown on screen: {3'b0, state, last rx byte, flags}. Lets us see where the
     // sequencer actually is, which the JEDEC readout could not -- a stuck machine still displays its last
@@ -51,14 +51,21 @@ module settings_flash #(
 );
 
     // ---------------------------------------------------------------------------------------
-    // Block layout, 16 bytes:
+    // Block layout, 20 bytes:
     //   0..3   magic 'L','F','P','G'
-    //   4..13  payload (settings_in / settings_out)
+    //   4..13  payload (settings_in / settings_out [79:0])
     //   14..15 checksum, a plain 16-bit sum of bytes 0..13
+    //   16     extension version (EXT_VERSION)                      -- added 2026-12 (native 1440x720)
+    //   17     extension flags (settings_in / settings_out [87:80]): bit 0 NATIVE 1440X720
+    //   18..19 extension checksum, a plain 16-bit sum of bytes 0..17
     // Anything that doesn't match falls back to defaults, so a blank (0xFF) or corrupted
-    // sector behaves exactly like a board that has never been saved to.
+    // sector behaves exactly like a board that has never been saved to. The first 16 bytes are
+    // unchanged, so an older bitstream still reads a new block, and an older block (bytes 16..19
+    // erased, 0xFF) loads here with its base settings and the extension flags all 0.
     // ---------------------------------------------------------------------------------------
     localparam logic [7:0] MAGIC0 = "L", MAGIC1 = "F", MAGIC2 = "P", MAGIC3 = "G";
+    localparam logic [7:0] EXT_VERSION = 8'h01;
+    localparam int BLOCK_BYTES = 20;
 
     // W25Q128JV command set (single-bit)
     localparam logic [7:0] CMD_READ  = 8'h03;
@@ -154,13 +161,14 @@ module settings_flash #(
         .USRDONEO(1'b1), .USRDONETS(1'b1)
     );
 
-    // --- the 16 bytes we would write, with checksum, built combinationally --------------------
-    logic [127:0] blk_tx;
-    logic [15:0]  csum_tx;
+    // --- the 20 bytes we would write, with both checksums, built combinationally --------------
+    logic [159:0] blk_tx;
+    logic [15:0]  csum_tx, csum_ext_tx;
     always_comb begin
         csum_tx = 16'(MAGIC0) + 16'(MAGIC1) + 16'(MAGIC2) + 16'(MAGIC3);
         for (int i = 0; i < 10; i++) csum_tx = csum_tx + 16'(settings_in[i*8 +: 8]);
-        blk_tx = {csum_tx, settings_in, MAGIC3, MAGIC2, MAGIC1, MAGIC0};
+        csum_ext_tx = csum_tx + 16'(csum_tx[7:0]) + 16'(csum_tx[15:8]) + 16'(EXT_VERSION) + 16'(settings_in[87:80]);
+        blk_tx = {csum_ext_tx, settings_in[87:80], EXT_VERSION, csum_tx, settings_in[79:0], MAGIC3, MAGIC2, MAGIC1, MAGIC0};
     end
 
     // --- checksum over what we read back ------------------------------------------------------
@@ -170,8 +178,8 @@ module settings_flash #(
     // (WNS -0.232) once sysclk_fabric gave this domain a clean low-skew clock. Previously the huge
     // unbuffered-clock skew happened to mask it. Bytes arrive 64 clocks apart, so one 8-bit add per
     // byte is free and the long chain disappears entirely.
-    logic [127:0] blk;
-    logic [15:0]  csum_rx;
+    logic [159:0] blk;
+    logic [15:0]  csum_rx, csum_ext_rx;
 
     // --- command sequencer ---------------------------------------------------------------------
     typedef enum logic [4:0] {
@@ -193,7 +201,7 @@ module settings_flash #(
     logic auto_load;
     assign auto_load = eos && (retry_cnt == 22'h3FFFFF);
 
-    // 5 bits, not 4: the page-program phase has to count to 16 to know it has sent every byte
+    // 5 bits, not 4: the page-program phase has to count to 20 to know it has sent every byte
     logic [4:0] byte_idx;
 
     always_ff @(posedge clk) begin
@@ -222,7 +230,7 @@ module settings_flash #(
                     end
                 end
 
-                // ---- LOAD: 0x03 + 24-bit address, then 16 bytes clocked in ----
+                // ---- LOAD: 0x03 + 24-bit address, then 20 bytes clocked in ----
                 // ---- Read JEDEC ID first: a healthy W25Q128JV answers EF 40 18, which is proof the
                 // ---- SPI link works. A dead MISO gives 000000 or FFFFFF instead. Runs ahead of every
                 // ---- load so the menu always has a fresh answer to show.
@@ -249,12 +257,14 @@ module settings_flash #(
                 S_LD_A2b: if (xfer_done) begin tx_byte <= SETTINGS_ADDR[23:16]; xfer_start <= 1'b1; state <= S_LD_A2; end
                 S_LD_A2:  if (xfer_done) begin tx_byte <= SETTINGS_ADDR[15:8];  xfer_start <= 1'b1; state <= S_LD_A1; end
                 S_LD_A1:  if (xfer_done) begin tx_byte <= SETTINGS_ADDR[7:0];   xfer_start <= 1'b1; state <= S_LD_A0; end
-                S_LD_A0:  if (xfer_done) begin byte_idx <= 5'd0; csum_rx <= 16'd0; tx_byte <= 8'h00; xfer_start <= 1'b1; state <= S_LD_DATA; end
+                S_LD_A0:  if (xfer_done) begin byte_idx <= 5'd0; csum_rx <= 16'd0; csum_ext_rx <= 16'd0; tx_byte <= 8'h00; xfer_start <= 1'b1; state <= S_LD_DATA; end
                 S_LD_DATA: if (xfer_done) begin
-                    blk[byte_idx[3:0]*8 +: 8] <= rx_byte;
-                    // Bytes 0..13 are magic + payload; 14..15 are the stored checksum itself
+                    blk[byte_idx*8 +: 8] <= rx_byte;
+                    // Bytes 0..13 are magic + payload; 14..15 are the stored checksum itself.
+                    // The extension's checksum covers 0..17 (everything before it).
                     if (byte_idx < 5'd14) csum_rx <= csum_rx + 16'(rx_byte);
-                    if (byte_idx == 5'd15) begin
+                    if (byte_idx < 5'd18) csum_ext_rx <= csum_ext_rx + 16'(rx_byte);
+                    if (byte_idx == 5'(BLOCK_BYTES - 1)) begin
                         flash_cs_n <= 1'b1; state <= S_LD_CHECK;
                     end else begin
                         byte_idx <= byte_idx + 5'd1; tx_byte <= 8'h00; xfer_start <= 1'b1;
@@ -262,7 +272,8 @@ module settings_flash #(
                 end
                 S_LD_CHECK: begin
                     load_valid   <= (blk[31:0] == {MAGIC3, MAGIC2, MAGIC1, MAGIC0}) && (csum_rx == blk[127:112]);
-                    settings_out <= blk[111:32];
+                    settings_out[79:0]  <= blk[111:32];
+                    settings_out[87:80] <= (blk[135:128] == EXT_VERSION && csum_ext_rx == blk[159:144]) ? blk[143:136] : 8'h00;
                     load_done    <= 1'b1;
                     state        <= S_IDLE;
                 end
@@ -283,7 +294,7 @@ module settings_flash #(
                     ret_state <= S_PP_WREN; desel_next <= S_POLL_CMD; cs_dly <= 6'd32; state <= S_DESEL;
                 end
 
-                // ---- SAVE step 2: write-enable again, then page-program the 16 bytes ----
+                // ---- SAVE step 2: write-enable again, then page-program the 20 bytes ----
                 S_PP_WREN: begin flash_cs_n <= 1'b0; tx_byte <= CMD_WREN; xfer_start <= 1'b1; state <= S_PP_CMD; end
                 S_PP_CMD: if (xfer_done) begin desel_next <= S_PP_A2; cs_dly <= 6'd32; state <= S_DESEL; end
                 S_PP_A2: begin flash_cs_n <= 1'b0; tx_byte <= CMD_PP; xfer_start <= 1'b1; state <= S_PP_A1; end
@@ -293,10 +304,10 @@ module settings_flash #(
                     tx_byte <= SETTINGS_ADDR[7:0]; xfer_start <= 1'b1; byte_idx <= 5'd0; state <= S_PP_DATA;
                 end
                 S_PP_DATA: if (xfer_done) begin
-                    if (byte_idx == 5'd16) begin
+                    if (byte_idx == 5'(BLOCK_BYTES)) begin
                         ret_state <= S_IDLE; desel_next <= S_POLL_CMD; cs_dly <= 6'd32; state <= S_DESEL;
                     end else begin
-                        tx_byte <= blk_tx[byte_idx[3:0]*8 +: 8];
+                        tx_byte <= blk_tx[byte_idx*8 +: 8];
                         xfer_start <= 1'b1;
                         byte_idx <= byte_idx + 5'd1;
                     end

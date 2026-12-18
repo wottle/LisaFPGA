@@ -111,6 +111,7 @@ int status(Status &s, int attempts) {
     s.ram = r & 0x03;  s.ramSwitch = (r >> 2) & 0x03;  s.ramUserSet = r & 0x10;
     s.serialB = s.version < 3 ? 0 : (r & 0x20) ? 1 : (r & 0x40) ? 2 : 0;
     s.tvMenu = s.version < 4 || !(r & 0x80);
+    s.nativeOn = s.version >= 5 && (g & 0x40);  s.nativeRestart = s.version >= 5 && (g & 0x80);
     return OK;
 }
 

@@ -652,7 +652,7 @@ module top(
     // pin constraints, the shift engine, the checksum) with zero risk to the boot image.
     // A blank sector reads as 0xFF, fails the magic check, and falls back to compile-time defaults.
     // ---------------------------------------------------------------------------------------------
-    logic [79:0] settings_data;
+    logic [87:0] settings_data;
     logic settings_valid, settings_load_done, settings_busy;
     logic [23:0] settings_jedec_id;
     logic [23:0] settings_dbg_word;
@@ -666,9 +666,9 @@ module top(
 
     // Save handshake. settings_save_req is a level raised in the pixel domain; sync it here, take its
     // rising edge as a one-shot do_save, and report completion back as a level the pixel side syncs.
-    // The 80-bit payload needs no synchroniser: HDMI_Interface latches it into a register at the moment
+    // The 88-bit payload needs no synchroniser: HDMI_Interface latches it into a register at the moment
     // SAVE is picked and holds it until the write finishes, so it is stable throughout.
-    logic [79:0] settings_save_data;
+    logic [87:0] settings_save_data;
     logic settings_save_req;
     (* ASYNC_REG = "TRUE" *) logic save_req_int, save_req_sync;
     logic save_req_sync_q = 1'b0;
@@ -869,6 +869,18 @@ module top(
     assign ESPROFILE_COMM_BUS[1] = serve_hdd ? GPIO[5] : 1'b0;           // WiFi board -> ESProFile
     assign ESPROFILE_COMM_BUS[2] = 1'bz;                                 // ESProFile -> WiFi board: never driven
 
+    // Native 1440x720 desktop (big_desktop.sv, instantiated below HDMI_Interface)
+    logic big_native_en, big_offer, big_on;
+    logic big_ctl_sel, big_sts_sel, big_rom_setup, big_vid_cap, big_ctl_hit, big_sts_hit;
+    logic [10:1] big_addr;
+    logic [15:0] big_wdata, big_rdata, big_rd_addr, big_rd_data;
+    logic [20:1] big_scrub_addr;
+    logic big_snoop_we;
+    logic [20:1] big_snoop_addr;
+    logic [15:0] big_snoop_data;
+    logic [1:0] big_snoop_be;
+    logic clk_pixel_hdmi;          // HDMI_Interface's muxed pixel clock, for big_desktop's read port
+
     HDMI_Interface #(
         .OUTPUT_1024X768(OUTPUT_1024X768),
         .HALIGN_1080P(OUTPUT_1080P_HALIGN),
@@ -916,8 +928,49 @@ module top(
         .CPU_ROM_SEL(cpu_rom_eff),
         .blank_video(~ON), // When the Lisa is off, we want to blank the video output
         .scanlines(SCANLINES), // When high, put scanlines on the video output to make it look cool
+        .native_en(big_native_en),
+        .big_offer(big_offer),
+        .big_on_async(big_on),
+        .big_rd_addr(big_rd_addr),
+        .big_rd_data(big_rd_data),
+        .big_invid(~invid_eff),     // what the CPU board gets as INVID, so the big screen inverts exactly as VID does
+        .clk_pixel_out(clk_pixel_hdmi),
         .tmds_clock(tmds_clock),
         .tmds(tmds)
+    );
+
+    // ---------------------------------------------------------------------------------------------
+    // Native 1440x720 desktop (LisaFPGA fork): the offer registers, the scrub of the screen through the video
+    // half-cycle, the snoop of RAM writes, and the block-RAM copy HDMI_Interface shows. See big_desktop.sv.
+    // (Its signals are declared above the HDMI_Interface instance.)
+    // ---------------------------------------------------------------------------------------------
+    big_desktop big_screen(
+        .DOTCK(DOTCK),
+        ._RESET(_RESET),
+        .native_en_async(big_native_en),
+        .offer_async(big_offer),
+        .ram_sel_async(ram_sel_eff),
+        .ctl_sel(big_ctl_sel),
+        .sts_sel(big_sts_sel),
+        .addr(big_addr),
+        .read(READ),
+        ._lds(_LDS),
+        .wdata(big_wdata),
+        .rom_setup(big_rom_setup),
+        .ctl_hit(big_ctl_hit),
+        .sts_hit(big_sts_hit),
+        .rdata(big_rdata),
+        .big_on(big_on),
+        .scrub_addr(big_scrub_addr),
+        .vid_cap(big_vid_cap),
+        .vid_data(MD_IN),
+        .snoop_we(big_snoop_we),
+        .snoop_addr(big_snoop_addr),
+        .snoop_data(big_snoop_data),
+        .snoop_be(big_snoop_be),
+        .clk_pixel(clk_pixel_hdmi),
+        .rd_addr(big_rd_addr),
+        .rd_data(big_rd_data)
     );
 
     genvar i;
@@ -1006,7 +1059,18 @@ module top(
         ._clr_vid_clk(_clr_vid_clk),
         .SPEED_SEL(SPEED_SEL_dotck), // The effective speed: switches, or the menu's override
         .LisaFPGA_ID(LisaFPGA_ID),
-        .LisaFPGA_Desktop(LisaFPGA_Desktop)
+        .LisaFPGA_Desktop(LisaFPGA_Desktop),
+        .big_ctl_sel(big_ctl_sel),
+        .big_sts_sel(big_sts_sel),
+        .big_addr(big_addr),
+        .big_wdata(big_wdata),
+        .big_rom_setup(big_rom_setup),
+        .big_vid_cap(big_vid_cap),
+        .big_ctl_hit(big_ctl_hit),
+        .big_sts_hit(big_sts_hit),
+        .big_rdata(big_rdata),
+        .big_on(big_on),
+        .big_scrub_addr(big_scrub_addr)
     );
 
     logic [3:0] PH;
@@ -1857,8 +1921,19 @@ module top(
             .A_SRAM(A_SRAM),
             .DIN_SRAM(DIN_SRAM),
             .DOUT_SRAM(DOUT_SRAM),
-            .SRAM_BUS_DIR(SRAM_BUS_DIR)
+            .SRAM_BUS_DIR(SRAM_BUS_DIR),
+            .snoop_we(big_snoop_we),
+            .snoop_addr(big_snoop_addr),
+            .snoop_data(big_snoop_data),
+            .snoop_be(big_snoop_be)
         );
+    `endif
+    `ifdef SIMULATION
+        // The 512KB simulation board has no snoop: the big screen's copy is then filled by the scrub alone
+        assign big_snoop_we = 1'b0;
+        assign big_snoop_addr = 20'd0;
+        assign big_snoop_data = 16'd0;
+        assign big_snoop_be = 2'b00;
     `endif
 
 endmodule

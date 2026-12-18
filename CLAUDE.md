@@ -127,7 +127,44 @@ The factory image is the compile's `.merged.bin` cut to the first 4 KB boundary 
 verified against pinned roots (0.13, needs NTP time), a STATUS straight after OPEN waits for the WRITE (0.15, for
 LisaFuji's FnNOpen). Host test: `firmware/lisanet_wifi/test/test_chatcore.cpp` (needs g++, not on this machine).
 
-**Open / next:** nothing in progress. Possible: suggest the OLED guard to
+**IN PROGRESS (2026-12-17): NATIVE 1440x720 desktop, branch `feature/native-1440x720` (from `fork/main` f21eccf; NOT
+merged, flashed or pushed -- the owner's go is needed for each).** Design and contract: `docs/native_1440x720.md`; the
+owner's handoff plan asked for exactly that contract (signature at $FCF8E8, words at $FCE0E8-EE, no Aurora68 probe
+answer). New `big_desktop.sv` (registers + snoop + scrub + 64Kx16 XPM block-RAM copy, and `big_view` for the HDMI
+side); CPU_board carves the words out of the system control latch (only while the row is ON) and swaps ONLY the video
+half-cycle's address while the big screen is on; mem_board_2mb exports a snoop (a twin of the IOB chip-select
+register); settings block 16 -> 20 bytes (bytes 16-19 = version, flags, checksum of 0..17; old blocks load OFF);
+menu row 7 NATIVE 1440X720 (SAVE 8, EXIT 9; values ON/OFF/RESTART/1080ONLY); control version 5 (SET reg 15, status
+byte 2 bits 6-7); ESFloppy branch `native-1440x720` = 1.0L5c (OLED row "1440X720"). Simulation: `tools/sim/big_desktop/
+run.sh` PASSES at 74.25 and 148.5 MHz (and fails on a disabled snoop / flipped bit order); full-project RTL elaboration
+clean. **Production build 2026-12-17: WNS +0.219 / WHS +0.062, 0 failing setup/hold, 9 pulse-width entries; 23216
+LUTs, 58 BRAM (the copy = 32 RAMB36), 2 DSP.** Copy: `tools/esp32_wifi_test/backup/fpga_native_2026-12-17.{bit,mcs}`.
+Verified by effect on top_routed.dcp: native_en/offer/ram_sel/big_on `_int` regs are False Path; big_invid_int's
+inputs are the INVID false path + the existing 1080p30/60 exclusive groups. The design's worst path is now
+`big_pixel_map/rd_addr_reg` -> the 32 RAMB36 address pins at 1080p60 (0 levels, routing fan-out): duplicate rd_addr
+if it ever fails. **JTAG-loaded 2026-12-17 with ESFloppy 1.0L5c flashed (COM4): "it worked" (user). Die temperature
+91 C** -- ~5 C above the no-1024 build's 85-86 C and over the part's 85 C rating (the 32 extra RAMB36 run all the
+time); the user plans a fan in the LisaSlim case (a heatsink fan gave 60 C in October). **Bug seen on that load:
+large horizontal line artifacts whenever the screen moved.** Diagnosis (by reading, not yet proven on hardware): the
+snoop also sampled the clock AFTER CAS rises, when the controller's chip select is still low but _CMUX has already
+put the video half's page (= the screen's, in big mode) on A20-A17, so every CPU write anywhere was copied into the
+screen copy at {screen page, CPU A16-A1}; the scrub wiped it ~50 ms later. Fix in `mem_board_2mb.sv`: `snoop_we` =
+write condition now AND on the previous clock (combinational; big_desktop registers it with addr/data/be). Rebuilt
+2026-12-17: WNS +0.054 / WHS +0.092, 0 failing setup/hold, 9 pulse-width entries, 23217 LUTs, 58 BRAM, 2 DSP; copy
+`tools/esp32_wifi_test/backup/fpga_native2_2026-12-17.{bit,mcs}` (also the working tree's impl_1 top.bit/mcs, not
+committed). **JTAG-tested 2026-12-17: artifacts STILL THERE -- that diagnosis was wrong** (_CMUX only switches at
+Q7, after the chip select's last low clock). **Real cause:** `buffered_RA` lags the RA mux by a clock, so the
+controller latches A8-A1 as its "row" and A16-A9 as its "column": A_SRAM = {A20-A17, A8-A1, A16-A9}. Harmless for the
+RAM (CPU and video share the swap), but the snoop used A_SRAM as the Lisa's address, scattering every write in the
+copy. Fix: `snoop_addr = {A_SRAM[20:17], A_SRAM[8:1], A_SRAM[16:9]}` (the qualification stays; harmless). The
+testbench drives big_desktop with plain addresses and could not catch it. Third build 2026-12-17: WNS +0.219 / WHS +0.035, 0 failing setup/hold, 9 pulse-width entries, 23222 LUTs, 58 BRAM; copy `tools/esp32_wifi_test/backup/fpga_native3_2026-12-17.{bit,mcs}`. **JTAG-tested 2026-12-18: no more artifacts (user).** **FLASHED 2026-12-18** (3 MHz, use_file, FLASH_OK) and
+cold-booted: settings persisted (user); committed on the branch (bitstream included), not pushed or merged. XIAO
+**0.29** = the "Native 1440x720" checkbox (SET reg 15; status byte 2 bits 6/7; web.cpp's SET range check was `reg > 14`
+and had to become 15): built, release images refreshed, handed over as `build/releases/lisanet_wifi-0.29.ino.bin`;
+install result not yet reported. Open question (user, 2026-12-18): the 720->1080 row doubling (1,2,1,2...) is a
+non-integer vertical scale; an integer-scaled alternative (e.g. 960x540 at 2x2) is being considered.
+
+**Open / next:** nothing else in progress. Possible: suggest the OLED guard to
 Alex (user's OK pending); test the FujiNet above 19200 if wanted; the pre-existing `frame_width` 1-bit bug and the
 thermal margin (85-86 C without a fan, fan planned) below. Declined by the user (2026-11-03): making the XIAO's factory
 reset also reset the FPGA's saved settings (a reset resolution could leave a blank screen) -- they stay separate.

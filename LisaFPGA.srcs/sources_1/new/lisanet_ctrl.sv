@@ -47,8 +47,9 @@ module lisanet_ctrl (
     output logic        rst_press = 1'b0,   // level, ~250 ms: a virtual press of the reset button
     output logic        nmi_press = 1'b0    // level, ~250 ms: a virtual press of the NMI button
 );
-    localparam logic [7:0] VERSION     = 8'd4;   // 2: status bytes 11-12, SET regs 8-12, ACTION 4; 3: SET reg 13;
-                                                 // 4: SET reg 14, status byte 12 bit 7
+    localparam logic [7:0] VERSION     = 8'd5;   // 2: status bytes 11-12, SET regs 8-12, ACTION 4; 3: SET reg 13;
+                                                 // 4: SET reg 14, status byte 12 bit 7; 5: SET reg 15 (NATIVE
+                                                 // 1440X720), status byte 2 bits 6-7, menu items 7-9 renumbered
     localparam int         REPLY_GUARD = 2500;        // 20 us = 40 bit times of idle on the ESP32's TX first
     localparam int         BYTE_GAP    = 12500;       // 100 us without a byte abandons a half-received frame
     localparam int         ACK_TIMEOUT = 25_000_000;  // 200 ms for HDMI_Interface to take a write (frames are <= 34 ms)
@@ -258,7 +259,7 @@ module lisanet_ctrl (
                     ps <= X_RESPOND;
                     case (cmd)
                         8'h01: ;                                                    // STATUS: just the block
-                        8'h02: if (len != 8'd3 || pay[0] == 8'd0 || pay[0] == 8'd7 || pay[0] > 8'd14) status <= 8'd1;
+                        8'h02: if (len != 8'd3 || pay[0] == 8'd0 || pay[0] == 8'd7 || pay[0] > 8'd15) status <= 8'd1;
                                // Locked while the Lisa is on: the ROMs, RAM size, and ESP32 mode -- except back to
                                // NORMAL (value 0), which only brings a drive back online and is always safe. Serial B
                                // (13) is like plugging a cable in, so it is never locked.

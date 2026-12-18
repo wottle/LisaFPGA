@@ -34,10 +34,10 @@ module HDMI_Interface #(
     // once the read finished; settings_data is stable from then on, so a simple level sync is enough CDC.
     input logic        settings_loaded,
     input logic        settings_valid,
-    input logic [79:0] settings_data,
+    input logic [87:0] settings_data,      // [87:80] the settings block's extension flags (0 in older blocks)
     input logic [23:0] jedec_id,           // flash JEDEC ID, shown when no saved block exists
     input logic        settings_save_done, // level from the sysclk side: the write finished
-    output logic [79:0] settings_save_data = 80'd0, // snapshot taken when SAVE is picked, stable while saving
+    output logic [87:0] settings_save_data = 88'd0, // snapshot taken when SAVE is picked, stable while saving
     output logic        settings_save_req = 1'b0,  // level: raised on SAVE, dropped once done
     // The menu's CPU SPEED choice, clk_pixel domain: {menu owns it, speed index 0-3 = 5/10/15/18.75MHz}.
     // Bit 2 low means "follow the SPEED SELECT switches". top.sv synchronises it into the dot clock domain.
@@ -82,6 +82,14 @@ module HDMI_Interface #(
     output logic [5:0]  cfg_ovr,
     // The USB host's 60.000MHz clock, made by the 1024x768 MMCM below (it replaced the separate usb_fs_clock MMCM)
     output logic        usbclk_fs,
+    // Native 1440x720 desktop (big_desktop.sv; LisaFPGA fork)
+    output logic        native_en = 1'b0,  // the menu's NATIVE 1440X720 row is ON
+    output logic        big_offer = 1'b0,  // ON and a 1080p output mode: the board offers the big screen
+    input  logic        big_on_async,      // big_desktop (DOTCK): the OS has the big screen on
+    output logic [15:0] big_rd_addr,       // word index into big_desktop's copy of the screen
+    input  logic [15:0] big_rd_data,       // 3 clk_pixel cycles after big_rd_addr
+    input  logic        big_invid,         // the CPU board's INVID input: big pixel is white when (bit ^ big_invid)
+    output logic        clk_pixel_out,     // the muxed pixel clock, for big_desktop's read port
 
     // ESFloppy control buttons, active low. Only read when ALIGNMENT_TUNING_MODE is set; ignored otherwise.
     input logic btn_left,
@@ -106,6 +114,7 @@ module HDMI_Interface #(
     );
 
     logic clk_pixel, clk_pixel_1080p30, clk_pixel_1080p60;
+    assign clk_pixel_out = clk_pixel;
     logic clk_pixel_x5, clk_pixel_x5_1080p30, clk_pixel_x5_1080p60;
     logic clk_pixel_1024x768, clk_pixel_x5_1024x768;
     logic clk_feedback_in, clk_feedback_out;
@@ -592,8 +601,13 @@ module HDMI_Interface #(
     //   LEFT / RIGHT        : move the menu highlight, or (adjust mode) move the image
     logic tuning_active = 1'b0;    // adjust mode (ADJUST HORIZ / VERT): readout visible, LEFT/RIGHT move the picture
     logic menu_active = 1'b0;
-    logic [3:0] menu_sel = 4'd0;   // 0 ESP32 MODE .. 8 EXIT
-    localparam logic [3:0] MENU_LAST = 4'd8;
+    logic [3:0] menu_sel = 4'd0;   // 0 ESP32 MODE .. 9 EXIT
+    localparam logic [3:0] MENU_LAST = 4'd9;
+    // NATIVE 1440X720 (native_en, a port): saved in the settings block's extension flags, bit 0 (0 in older blocks).
+    // The OS only reads the offer when it starts, so a change made while the Lisa is on shows RESTART until it is off.
+    logic native_at_on = 1'b0;      // native_en when the Lisa was last switched on
+    logic native_restart;
+    assign native_restart = lisa_on && (native_en != native_at_on);
     // TV MENU OFF: the menu box is not drawn on the TV, only ESFloppy's OLED copy shows it (the adjust readout stays).
     // Saved in settings bit 62 (0 in older blocks: on). Holding LEFT+RIGHT twice as long as the summon (~6 s) turns
     // it back on and opens the menu, so a dead or missing OLED can never lock anyone out of the menu.
@@ -740,6 +754,7 @@ module HDMI_Interface #(
     // button press. Called only from the always_ff below, so these registers keep a single driver.
     task automatic start_save();
         settings_save_data <= {
+            {7'd0, native_en},                                   // extension flags byte
             {lnet_cfg_ram_user_set, lnet_cfg_ram_idx, lnet_cfg_io_rom_ovr, lnet_cfg_cpu_rom_ovr, lnet_cfg_invid_ovr,
              esp_target_hdd, esp_wifi_mode, speed_user_set, speed_idx, 1'b1, video_mode, contrast_override_menu, scanlines_override},
             {serial_b_wifi == 2'd1, tv_menu_off, 3'b0, v_offset_1024},
@@ -811,6 +826,7 @@ module HDMI_Interface #(
                     v_offset_1024  <= settings_data[58:48];
                     serial_b_wifi  <= {1'b0, settings_data[63]};
                     tv_menu_off    <= settings_data[62];
+                    native_en      <= settings_data[80];   // extension flags; 0 when the block has no extension
                     settings_valid_q       <= 1'b1;
                     contrast_override_menu <= settings_data[65];
                     // Bit 72 was the old block's reserved byte, always written as 0, so a block saved before
@@ -922,7 +938,8 @@ module HDMI_Interface #(
                                 esp_target_hdd <= 1'b0;                                // which is always safe; entering a
                             end                                                        // WIFI mode would yank a drive
                             4'd6: tv_menu_off <= ~tv_menu_off;                          // TV MENU
-                            4'd7: start_save();                                         // SAVE SETTINGS
+                            4'd7: native_en <= ~native_en;                              // NATIVE 1440X720
+                            4'd8: start_save();                                         // SAVE SETTINGS
                             default: menu_active <= 1'b0;                              // EXIT
                         endcase
                     end else if (tuning_active) begin
@@ -1011,9 +1028,13 @@ module HDMI_Interface #(
                        end
                 4'd13: if (web_req[10:0] <= 11'd2) serial_b_wifi <= web_req[1:0];   // any time: like plugging in a cable
                 4'd14: tv_menu_off <= ~web_req[0];                                  // 1 = the menu shows on the TV
+                4'd15: native_en <= web_req[0];                                     // NATIVE 1440X720 (version 5)
                 default: ;
             endcase
         end
+        // NATIVE 1440X720: the offer, and whether a change still needs the Lisa restarted to take effect
+        if (!lisa_on) native_at_on <= native_en;
+        big_offer <= native_en && !in_1024_mode;
         // If the jumper moved, re-clamp in case the new mode has less room than the stored value
         if (ALIGNMENT_TUNING_MODE && (in_1024_mode != in_1024_mode_q)) begin
             if (in_1024_mode) begin
@@ -1167,6 +1188,35 @@ module HDMI_Interface #(
         blend_en_pipe <= blend_en_stage2;
     end
 
+    // --- Native 1440x720 (big_desktop.sv; LisaFPGA fork) --------------------------------------------------------
+    // While the OS has the big screen on, the 1080p picture comes from big_desktop's copy instead of the framebuffer:
+    // 1440 columns 1:1 from the same horizontal offset as the normal picture (clamped to the 480 px of room), and
+    // the 720 rows stretched to 1080 by showing each source row once, then the next twice, alternately -- source row
+    // = 2*(y/3) + (y%3 != 0). No crop, no scanlines. big_live switches only at the start of a frame.
+    (* ASYNC_REG = "TRUE" *) logic big_on_int = 1'b0, big_on_sync = 1'b0;
+    (* ASYNC_REG = "TRUE" *) logic big_invid_int = 1'b0, big_invid_sync = 1'b0;
+    logic big_live = 1'b0;
+    logic [10:0] big_x = 11'd240, big_x_end = 11'd1680;
+    always_ff @(posedge clk_pixel) begin
+        big_on_int     <= big_on_async;   big_on_sync    <= big_on_int;
+        big_invid_int  <= big_invid;      big_invid_sync <= big_invid_int;
+        if (frame_tick) big_live <= big_on_sync && !in_1024_mode;
+        if (in_1024_mode) big_live <= 1'b0;                     // never in the 1024x768 frame, not even for a frame
+        big_x     <= (h_rom_x_active > 11'd480) ? 11'd480 : h_rom_x_active;   // (a 3A board's offset can reach 704)
+        big_x_end <= big_x + 11'd1440;
+    end
+    // Address and bit, timed so big_rd_data (a 3-clock read) lands on the same clock as pixel_word does below:
+    // cx_adj -> big_rd_addr (+2) -> big_rd_data and big_bit5 (+5). See big_view in big_desktop.sv.
+    logic [3:0] big_bit5;
+    big_view big_pixel_map(
+        .clk_pixel(clk_pixel),
+        .cx_adj(cx_adj),
+        .cy(cy),
+        .x0(big_x),
+        .rd_addr(big_rd_addr),
+        .bit_idx(big_bit5)
+    );
+
     // Two reads of the framebuffer per output pixel (primary + secondary). Both are reads of the same array from the
     // same clock domain, so Vivado just replicates the underlying block RAM -- the framebuffer is ~33KB, so this
     // costs a handful of extra BRAMs out of the 135 available on this part
@@ -1213,7 +1263,10 @@ module HDMI_Interface #(
         // override it to black if we're in a scanline. pixel_level is 0..3 in thirds:
         //   not blending -> primary only, so 0 (black) or 3 (full white), exactly as before
         //   blending     -> 2/3 primary + 1/3 secondary, giving the two intermediate greys
-        if (in_scanline_stage5) begin
+        if (big_live) begin
+            // Native 1440x720: the first pixel of a word is its MSB, as the Lisa's shift register sends it; no scanlines
+            pixel_level <= (big_rd_data[big_bit5] ^ big_invid_sync) ? 2'd3 : 2'd0;
+        end else if (in_scanline_stage5) begin
             pixel_level <= 2'd0;
         end else if (blend_en_stage4) begin
             pixel_level <= (pixel_word[bit_index_stage4] ? 2'd2 : 2'd0) +
@@ -1327,7 +1380,8 @@ module HDMI_Interface #(
             4: menu_label = "CPU SPEED       ";
             5: menu_label = "MAX CONTRAST    ";
             6: menu_label = "TV MENU         ";   // OFF: only ESFloppy's OLED shows the menu
-            7: menu_label = "SAVE SETTINGS   ";
+            7: menu_label = "NATIVE 1440X720 ";   // offer the patched Lisa OS a 1440x720 screen (big_desktop.sv)
+            8: menu_label = "SAVE SETTINGS   ";
             default: menu_label = "EXIT            ";
         endcase
     endfunction
@@ -1351,13 +1405,15 @@ module HDMI_Interface #(
             16: menu_value = "WIFI FDD"; // ESP32 MODE: WiFi board on Serial A, managing ESFloppy's SD card
             17: menu_value = "WIFI HDD"; // ESP32 MODE: WiFi board on Serial A, managing ESProFile's SD card
             18: menu_value = "DISABLED"; // ESP32 MODE while the Lisa is on: it can only be changed with the Lisa off
+            19: menu_value = " RESTART"; // NATIVE 1440X720 changed with the Lisa on: the OS reads it only at startup
+            20: menu_value = "1080ONLY"; // NATIVE 1440X720 in the 1024x768 output mode: not offered there
             default: menu_value = "        ";
         endcase
     endfunction
 
     (* rom_style = "distributed" *) logic [7:0] font_rom   [0:511];
-    (* rom_style = "distributed" *) logic [5:0] label_rom  [0:255]; // 9 rows x 16 chars, padded to 16 rows
-    (* rom_style = "distributed" *) logic [5:0] value_rom  [0:255]; // 32 slots x 8 chars (17 used)
+    (* rom_style = "distributed" *) logic [5:0] label_rom  [0:255]; // 10 rows x 16 chars, padded to 16 rows
+    (* rom_style = "distributed" *) logic [5:0] value_rom  [0:255]; // 32 slots x 8 chars (21 used)
     logic [63:0] glyph_tmp;
     logic [127:0] label_tmp;
     logic [63:0] value_tmp;
@@ -1367,11 +1423,11 @@ module HDMI_Interface #(
             for (int r = 0; r < 8; r = r + 1) font_rom[g*8 + r] = glyph_tmp[8*(7-r) +: 8];
         end
         for (int i = 0; i < 16; i = i + 1) begin
-            label_tmp = (i <= 8) ? menu_label(i) : "                ";   // rows past EXIT are never drawn
+            label_tmp = (i <= 9) ? menu_label(i) : "                ";   // rows past EXIT are never drawn
             for (int j = 0; j < 16; j = j + 1) label_rom[i*16 + j] = ascii_glyph(label_tmp[8*(15-j) +: 8]);
         end
         // Value strings: blank, 1080P30, 1024X768, ON, OFF, 1080P60, SAVED, DEFAULT, SAVING, NO ROOM, and the
-        // five CPU SPEED values, NORMAL, WIFI FDD, WIFI HDD and DISABLED.
+        // five CPU SPEED values, NORMAL, WIFI FDD, WIFI HDD, DISABLED, RESTART and 1080ONLY.
         // Fill all 32 slots (menu_value's default is blank) so no index can read an uninitialised entry.
         for (int i = 0; i < 32; i = i + 1) begin
             value_tmp = menu_value(i);
@@ -1427,14 +1483,14 @@ module HDMI_Interface #(
         overlay_pixel <= font_rom[{ovl_glyph, ovl_dy[4:2]}][7 - ovl_dx[4:2]];
     end
 
-    // --- Menu: 24 chars x 9 rows at 2x scale => 384x144, centred for whichever mode is live ---
+    // --- Menu: 24 chars x 10 rows at 2x scale => 384x160, centred for whichever mode is live ---
     localparam int MENU_W = 384;
-    logic [7:0] menu_h;                // 9 rows at 16px, or 8 when the ESP32 MODE row is hidden
-    assign menu_h = wifi_board_present ? 8'd144 : 8'd128;
+    logic [7:0] menu_h;                // 10 rows at 16px, or 9 when the ESP32 MODE row is hidden
+    assign menu_h = wifi_board_present ? 8'd160 : 8'd144;
     logic [11:0] menu_x;
     logic [10:0] menu_y;
     assign menu_x = in_1024_mode ? 12'd320 : 12'd768;
-    assign menu_y = in_1024_mode ? 11'd312 : 11'd468;  // (768-144)/2 and (1080-144)/2
+    assign menu_y = in_1024_mode ? 11'd304 : 11'd460;  // (768-160)/2 and (1080-160)/2
 
     logic menu_on, menu_pixel, menu_highlight;
     logic [11:0] mdx;
@@ -1471,8 +1527,10 @@ module HDMI_Interface #(
             // ESP32 MODE: DISABLED only for NORMAL with the Lisa on (a WIFI mode still shows, and OK returns it to NORMAL)
             4'd0: m_vid = esp_wifi_mode ? (esp_target_hdd ? 5'd17 : 5'd16) : lisa_on ? 5'd18 : 5'd15;
             4'd6: m_vid = tv_menu_off   ? 4'd4 : 4'd3;      // TV MENU: ON / OFF (only seen on the OLED when OFF)
+            // NATIVE 1440X720: 1080ONLY in the 1024x768 mode, RESTART after a change with the Lisa on, else ON / OFF
+            4'd7: m_vid = in_1024_mode ? 5'd20 : native_restart ? 5'd19 : native_en ? 5'd3 : 5'd4;
             // SAVING wins over both, so a repeat save on an already-saved board still shows something happening
-            4'd7: m_vid = save_active ? 4'd8 : (settings_valid_q ? 4'd6 : 4'd7);
+            4'd8: m_vid = save_active ? 4'd8 : (settings_valid_q ? 4'd6 : 4'd7);
             default: m_vid = 4'd0;                        // EXIT has no value
         endcase
         // Columns 0-15 are the label, 16-23 the value (m_col[2:0] conveniently gives 0-7 there).
@@ -1485,7 +1543,7 @@ module HDMI_Interface #(
         hex_nib = jedec_id[hex_idx*4 +: 4];
         if (m_col < 5'd16) begin
             m_glyph = label_rom[{m_item, m_col[3:0]}];
-        end else if (m_item == 4'd7 && !settings_valid_q && !save_active) begin
+        end else if (m_item == 4'd8 && !settings_valid_q && !save_active) begin
             if (m_col[2:0] < 3'd2) m_glyph = 6'd10;                       // leading spaces
             else if (hex_nib < 4'd10) m_glyph = 6'(hex_nib);              // 0-9
             else m_glyph = 6'd12 + 6'(hex_nib) - 6'd10;                   // A-F
@@ -1541,6 +1599,13 @@ module HDMI_Interface #(
                                   : (menu_pixel ? 24'hFFFF00 : 24'h000000);
         end else if (overlay_on) begin
             rgb <= overlay_pixel ? 24'hFFFF00 : 24'h000000; // Yellow on black, hard to miss
+        end else if (big_live) begin
+            // Native 1440x720: the whole frame height, 1440 wide from big_x (1080p only; big_live is never set in 1024x768)
+            if (cx6 >= big_x && cx6 < big_x_end && cy6 < 11'd1080) begin
+                rgb <= blank_video_sync ? 24'h000000 : {pixel_shade, pixel_shade, pixel_shade};
+            end else begin
+                rgb <= 24'h202020;
+            end
         // Check our output mode and the ROM revision; the active area of the frame depends on both
         end else if (in_1024_mode) begin
             if (CPU_ROM_SEL == 1'b0) begin
@@ -1610,14 +1675,16 @@ module HDMI_Interface #(
     //   1      flags: 0 max contrast (effective), 1 Lisa on, 2 WiFi board present, 3 ESP32 WIFI, 4 ESP32 target HDD,
     //          5 a saved settings block exists, 6 saving, 7 CPU speed chosen in the menu (else the switches)
     //   2      0-1 CPU speed index, 2 1024x768 built in, 3 resolution chosen in the menu (else the jumper),
-    //          4 3A ROM (CPU_ROM_SEL), 5 MAX CONTRAST jumper
+    //          4 3A ROM (CPU_ROM_SEL), 5 MAX CONTRAST jumper, 6 NATIVE 1440X720 on (version 5), 7 NATIVE 1440X720 was
+    //          changed with the Lisa on, so it needs a restart (version 5)
     //   3-4    H offset (the live mode's)   5-6  H limit   7-8  V offset   9-10  V limit
     //   11     0 scanlines (effective), 1 SCANLINES jumper, 2 inverse video (effective), 3 INVERSE VIDEO jumper at INV,
     //          4 3A CPU ROM (effective), 5 CPU ROM switch at 3A, 6 Twiggy I/O ROM (effective), 7 I/O ROM switch at Twiggy
     //   12     1:0 RAM size (effective, 0-3 = 512K-2MB), 3:2 RAM SIZE jumpers, 4 RAM size chosen on the web,
     //          5 Serial B to the WiFi board (the setting; top.sv only acts on it with a board present),
     //          6 the Serial B bench test (the real port wired to the WiFi board), 7 TV MENU OFF (version 4)
-    //   13     3:0 the highlighted menu item (0 ESP32 MODE .. 6 TV MENU, 7 SAVE SETTINGS, 8 EXIT), 4 coarse step,
+    //   13     3:0 the highlighted menu item (0 ESP32 MODE .. 6 TV MENU, 7 NATIVE 1440X720, 8 SAVE SETTINGS, 9 EXIT;
+    //          before version 5: 7 SAVE SETTINGS, 8 EXIT), 4 coarse step,
     //          5 adjusting V (else H), 6 adjust mode,
     //          7 the menu is open. Not sent to the WiFi board; osd_mirror sends bytes 0-13 to ESFloppy.
     // (lisanet_ctrl sends bytes 11-12 after the temperature, so WiFi firmware that predates them still parses the reply)
@@ -1638,7 +1705,7 @@ module HDMI_Interface #(
             {5'd0, in_1024_mode ? v_offset_1024 : v_offset_1080p},
             {5'd0, h_limit},
             {5'd0, in_1024_mode ? h_offset_1024 : h_offset_1080p},
-            {2'd0, cont_override, CPU_ROM_SEL, mode_user_set, OUTPUT_1024X768 ? 1'b1 : 1'b0, speed_idx},
+            {native_restart, native_en, cont_override, CPU_ROM_SEL, mode_user_set, OUTPUT_1024X768 ? 1'b1 : 1'b0, speed_idx},
             {speed_user_set, save_active, settings_valid_q, esp_target_hdd, esp_wifi_mode, wifi_board_present,
              lisa_on, contrast_eff},
             {6'd0, video_mode}

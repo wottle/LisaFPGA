@@ -72,7 +72,14 @@ module mem_board_2mb(
     output logic [20:1] A_SRAM,
     input logic [15:0] DIN_SRAM,
     output logic [15:0] DOUT_SRAM,
-    output logic SRAM_BUS_DIR
+    output logic SRAM_BUS_DIR,
+
+    // A copy of every RAM write, for the native 1440x720 desktop's shadow copy (big_desktop.sv; LisaFPGA fork).
+    // snoop_we is high only on clocks strictly inside a write (see the snoop at the bottom); sample all four together.
+    output logic snoop_we,
+    output logic [20:1] snoop_addr,
+    output logic [15:0] snoop_data,
+    output logic [1:0] snoop_be
     );
 
     // The memory data bus is bidirectional, so we need to mux the input and output based on whether we're reading or writing
@@ -314,4 +321,23 @@ module mem_board_2mb(
         .DOUT_SRAM(DOUT_SRAM),
         .SRAM_BUS_DIR(SRAM_BUS_DIR)
     );
+
+    // The snoop. A write is taken on clocks where the write condition holds now and held on the clock before (the
+    // column address is latched one clock after CAS falls). In a CPU half (Q = 0..7) RAS is low Q1-Q5, CAS Q3-Q6 and
+    // _CMUX keeps the CPU's A20-A17 until Q7, so the taken clocks are Q4 and Q5.
+    //
+    // THE ADDRESS IS UNSWAPPED HERE. buffered_RA lags the CPU board's RA mux by a clock, so the controller latches
+    // RA's LOW half (A8-A1) as its "row" and the HIGH half (A16-A9) as its "column": A_SRAM = {A20-A17, A8-A1,
+    // A16-A9}. The RAM does not care (CPU and video go through the same swap), but big_desktop needs the Lisa's own
+    // word address, as its scrub computes it. Using A_SRAM as it was put every snooped write at a scrambled place in
+    // the copy -- streaks all over the big screen whenever anything was drawn, repaired by the scrub a moment later
+    // (found on hardware, 2026-12-17).
+    // Accesses beyond the RAM size never get here. big_desktop registers all four snoop outputs on the same clock.
+    logic snoop_cond, snoop_cond_prev = 1'b0;
+    assign snoop_cond = !_RAS_sdram && !_CAS_sdram && !MREAD;
+    always_ff @(posedge DOTCK) snoop_cond_prev <= snoop_cond;
+    assign snoop_we = snoop_cond && snoop_cond_prev;
+    assign snoop_addr = {A_SRAM[20:17], A_SRAM[8:1], A_SRAM[16:9]};
+    assign snoop_data = DOUT_SRAM;
+    assign snoop_be   = {~_UDS, ~_LDS};
 endmodule

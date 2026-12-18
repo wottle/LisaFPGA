@@ -100,7 +100,19 @@ module CPU_board(
     output logic _clr_vid_clk, // Goes low during horizontal active video (for shorter than _HSYNC)
     input logic [1:0] SPEED_SEL, // The speed selection switches
     input logic [2:0] LisaFPGA_ID, // The 3-bit ID number for a LisaFPGA board, exposed in the LisaFPGA identity register
-    input logic LisaFPGA_Desktop // Whether this is a LisaFPGA Desktop board (as opposed to a Motherboard Replacement), also in the identity register
+    input logic LisaFPGA_Desktop, // Whether this is a LisaFPGA Desktop board (as opposed to a Motherboard Replacement), also in the identity register
+    // Native 1440x720 desktop (big_desktop.sv, LisaFPGA fork): register access out, its answers and the scrub address in
+    output logic big_ctl_sel,         // system control latch region selected ($FCE000-$FCE7FF)
+    output logic big_sts_sel,         // status register region selected ($FCF800-$FCFFFF)
+    output logic [10:1] big_addr,
+    output logic [15:0] big_wdata,
+    output logic big_rom_setup,       // a ROM special I/O cycle while _START is asserted: the boot ROM is running
+    output logic big_vid_cap = 1'b0,  // high for the DOTCK on which MD_IN holds the word the video half-cycle read
+    input  logic big_ctl_hit,         // one of big_desktop's words: keep this access off the system control latch
+    input  logic big_sts_hit,         // a signature word: read it instead of the status register
+    input  logic [15:0] big_rdata,
+    input  logic big_on,              // the big screen is on: video half-cycles read big_scrub_addr instead
+    input  logic [20:1] big_scrub_addr
     );
 
     // The internal CPU board version of the address bus is narrower than the version that's exposed to other cards
@@ -473,7 +485,10 @@ module CPU_board(
     // The next bit is 1 if the board is a LisaFPGA Desktop board, and 0 if it's a LisaFPGA Motherboard Replacement
     // The low 2 bits are the current state of the speed selection switches, so software can know how fast it's running
     logic _RBES;
-    assign BD = _RBES ? 16'bz : {LisaFPGA_ID, 1'b0, 1'b0, LisaFPGA_Desktop, SPEED_SEL, 1'b0, INVID, _CSYNC, VID, _BUST_latched, _VTIR, _HDER_latched, _SFER_latched};
+    // Native 1440x720 (LisaFPGA fork): while the big screen is offered, $FCF8E8/$FCF8EA read big_desktop's 'LF' 'DS'
+    // signature instead; every other address in this range still reads the register
+    assign BD = _RBES ? 16'bz : big_sts_hit ? big_rdata :
+                {LisaFPGA_ID, 1'b0, 1'b0, LisaFPGA_Desktop, SPEED_SEL, 1'b0, INVID, _CSYNC, VID, _BUST_latched, _VTIR, _HDER_latched, _SFER_latched};
     assign BD_OE_int = _RBES ? 1'bz : 1'b1;
     // There are two more signals that are generated as by-products of the latch
     // One is _HPIR (high-priority interrupt), which fires if we get an NMI or either a hard or soft memory error
@@ -699,7 +714,10 @@ module CPU_board(
     end
 
     // Put the latched video address on the addr bus if CMUX is deasserted (meaning we're in a video cycle), else high-z
-    assign A[20:15] = ~_CMUX ? 6'bz : VAL_output[7:2];
+    // Native 1440x720 (LisaFPGA fork): while the big screen is on, the video half-cycle reads the big screen word that
+    // big_desktop is scrubbing instead. Only the address changes -- RAS/CAS timing, the VA counter, the VSROM and so the
+    // vertical interrupt and serial number are all exactly as before.
+    assign A[20:15] = ~_CMUX ? 6'bz : (big_on ? big_scrub_addr[20:15] : VAL_output[7:2]);
     // Same for the LED; only drive it if we're in a vid cycle
     assign VAL_LED = ~_CMUX ? 1'bz : VAL_output[0];
 
@@ -709,6 +727,9 @@ module CPU_board(
     // So we have to mux that too, meaning we need a 4-to-1 mux for each RA line
     // This is the video address; we already have the regular address in plain old A
     logic [14:1] VA;
+    // The low video address actually sent to RAM: the VA counter, or the big screen's scrub address (see A[20:15] above)
+    logic [14:1] VA_RAM;
+    assign VA_RAM = big_on ? big_scrub_addr[14:1] : VA;
     // The mux is flipped through its 4 possible states based on RAS and _CMUX
     // RAS determines whether we put the low or high part of the addr on our 8 addr lines
     // And _CMUX determines whether we put on a vid addr or a regular addr
@@ -717,12 +738,12 @@ module CPU_board(
             // RAS is deasserted and _CMUX is asserted, so put out the low part of a regular address
             2'b00: RA = A[8:1];
             // RAS is deasserted, but now _CMUX is deasserted, so put out the low part of a video address
-            2'b01: RA = VA[8:1];
+            2'b01: RA = VA_RAM[8:1];
             // RAS is now asserted and so is _CMUX, so put out the high part of a regular address
             2'b10: RA = A[16:9];
             // RAS is asserted and now _CMUX is deasserted, so put out the high part of a video address
             // The video address only goes up to bit 14, so fill the remaining two bits with A15 and A16 from the VAL
-            2'b11: RA = {A[16], A[15], VA[14:9]};
+            2'b11: RA = {A[16], A[15], VA_RAM[14:9]};
         endcase
     end
 
@@ -1095,13 +1116,29 @@ module CPU_board(
         // And given that this latch doesn't care about the state of READ, we can actually write to it by reading from it
         .D(A[1]),
         // The write enable is that signal from the CPU board decoder
-        ._G(sys_ctrl_latch_WE),
+        // (minus big_desktop's four words at $FCE0E8-$FCE0EE while NATIVE 1440X720 is on; LisaFPGA fork)
+        ._G(sys_ctrl_latch_WE | big_ctl_hit),
         // We clear the latch when we halt the system
         ._CLR(_HALT),
         // And its outputs are a lot of familiar signals from earlier
         // Other than the HDER and SFER ones, which are internal versions that we're about to use to form the real HDER/SFER
         .Q({_HDMSK, _VTMSK, _SFMSK, _START, SEG2, SEG1, HDER_int, SFER_int})
     );
+
+    // Native 1440x720 desktop (big_desktop.sv in top.sv; LisaFPGA fork). Its registers sit in this board's I/O space,
+    // so the decoder above already acknowledges them; here we hand it the access and put its read data on BD.
+    assign big_ctl_sel   = ~sys_ctrl_latch_WE;
+    assign big_sts_sel   = ~_RBES;
+    assign big_addr      = A[10:1];
+    assign big_wdata     = UD_CPU_out;
+    assign big_rom_setup = ~_ROM & ~_START;
+    assign BD = (big_ctl_hit & READ) ? big_rdata : 16'bz;
+    assign BD_OE_int = (big_ctl_hit & READ) ? 1'b1 : 1'bz;
+    // The video half-cycle's word is on MD_IN while vid_addr_clk is low (the clock after _T6); this marks that clock
+    // whether or not the video address counter is running, so the big screen's scrub reads in blanking too
+    always_ff @(posedge DOTCK) begin
+        big_vid_cap <= VIDEO & ~_T[6];
+    end
 
     // _SFER gets asserted when SFER_int is asserted, CPUC1 is asserted, and we're doing a write operation
     // _HDER gets asserted when HDER_int is asserted, CPUC1 is asserted, and we're doing a write operation

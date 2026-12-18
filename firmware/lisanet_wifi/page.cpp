@@ -80,7 +80,8 @@ menu calls them WIFI FDD and WIFI HDD.)</div></div>
 <div class="row"><label class="k" for="sCon">Max contrast</label><input type="checkbox" id="sCon"><span class="mut" id="sConJ"></span></div>
 <div class="row mach" hidden><label class="k" for="sScan">Scanlines</label><input type="checkbox" id="sScan"><span class="mut" id="sScanJ"></span></div>
 <div class="row mach" hidden><label class="k" for="sInv">Inverse video</label><input type="checkbox" id="sInv"><span class="mut" id="sInvJ"></span></div>
-<div class="row tvm" hidden><label class="k" for="sTvm">Menu on the TV</label><input type="checkbox" id="sTvm"><span class="mut">(off: the on-screen menu shows only on ESFloppy's display; hold LEFT+RIGHT about 6 s to bring it back)</span></div></div>
+<div class="row tvm" hidden><label class="k" for="sTvm">Menu on the TV</label><input type="checkbox" id="sTvm"><span class="mut">(off: the on-screen menu shows only on ESFloppy's display; hold LEFT+RIGHT about 6 s to bring it back)</span></div>
+<div class="row nat" hidden><label class="k" for="sNat">Native 1440x720</label><input type="checkbox" id="sNat"><span class="mut" id="sNatN">(a 1440x720 desktop for a Lisa OS patched to use it; 1080p only; the OS reads it when it starts)</span></div></div>
 <div class="card"><h3>CPU speed</h3>
 <div class="row"><select id="sSpd"><option value="0">Follow the SPEED switches</option><option value="1">5 MHz</option><option value="2">10 MHz</option>
 <option value="3">15 MHz</option><option value="4">18.75 MHz</option></select></div></div>
@@ -297,6 +298,9 @@ function render(s){
  if(sb&&document.activeElement!==$('sFn'))$('sFn').value=s.serialB;
  // The menu on the TV or only on ESFloppy's OLED: FPGA control version 4
  document.querySelectorAll('.tvm').forEach(e=>e.hidden=s.version<4);$('sTvm').checked=s.tvMenu!==false;
+ // Native 1440x720 desktop: FPGA control version 5
+ document.querySelectorAll('.nat').forEach(e=>e.hidden=s.version<5);$('sNat').checked=!!s.nativeOn;
+ $('sNatN').textContent=s.nativeRestart?'(changed while the Lisa was on: restart the Lisa for it to take effect)':s.videoMode==2?'(1080p only: has no effect at 1024x768)':'(a 1440x720 desktop for a Lisa OS patched to use it; 1080p only; the OS reads it when it starts)';
  // Jumper/switch overrides and NMI: only with an FPGA build that reports them (control version 2)
  const m=!!s.hasMachine;document.querySelectorAll('.mach').forEach(e=>e.hidden=!m);$('bNmi').hidden=!m;if(!m)return;
  const note=(eff,sw,what)=>'('+what+(eff!==sw?'; overridden here':'')+')';
@@ -380,6 +384,7 @@ $('sCon').onchange=()=>fdo(()=>fset(4,$('sCon').checked?1:0));
 $('sSpd').onchange=()=>fdo(()=>fset(5,+$('sSpd').value));
 $('sScan').onchange=()=>fdo(()=>fset(8,$('sScan').checked?1:0));
 $('sTvm').onchange=()=>fdo(()=>fset(14,$('sTvm').checked?1:0));
+$('sNat').onchange=()=>fdo(()=>fset(15,$('sNat').checked?1:0));
 $('sInv').onchange=()=>fdo(()=>fset(9,$('sInv').checked?1:0));
 document.querySelectorAll('#sCpuRom button').forEach(b=>b.onclick=()=>fdo(()=>fset(10,+b.dataset.v)));
 document.querySelectorAll('#sIoRom button').forEach(b=>b.onclick=()=>fdo(()=>fset(11,+b.dataset.v)));

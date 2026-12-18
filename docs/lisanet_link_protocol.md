@@ -138,13 +138,15 @@ with the Lisa off. Version 3 adds 13 Serial B (0 its own port, 1 the SCC's chann
 its FujiNet adapter -- taking those wires from the Serial A modem, 2 a bench test that wires the real Serial B port to
 the WiFi board instead; allowed while the Lisa is on, only acted on with a board present). 7 is reserved (save is
 ACTION 1). Version 4 adds 14 the on-screen menu on the TV (1 shown, 0 only on ESFloppy's OLED; holding LEFT+RIGHT
-~6 s turns it back on). Settings saved from the web keep these in bits 64 and 74-79 of the settings block, 13 = 1 in
-bit 63 (the bench test is never saved) and 14 = 0 in bit 62. Like the menu, changes last until power-off
-unless saved.
+~6 s turns it back on). Version 5 adds 15 NATIVE 1440X720 (1 offer the patched Lisa OS a 1440x720 screen in the 1080p
+modes, 0 off; see `docs/native_1440x720.md`; the OS reads the offer only when it starts). Settings saved from the web
+keep these in bits 64 and 74-79 of the settings block, 13 = 1 in bit 63 (the bench test is never saved), 14 = 0 in bit
+62, and 15 in bit 0 of the block's extension flags byte. Like the menu, changes last until power-off unless saved.
 
 Status block (little-endian): 0 resolution; 1 flags (bit 0 max contrast, 1 Lisa on, 2 WiFi board present, 3 ESP32 WIFI,
 4 target HDD, 5 a saved block exists, 6 saving, 7 CPU speed chosen); 2 bits 0-1 CPU speed index, 2 1024x768 built in,
-3 resolution chosen, 4 3A ROM, 5 MAX CONTRAST jumper; 3-4 H offset, 5-6 H limit, 7-8 V offset, 9-10 V limit.
+3 resolution chosen, 4 3A ROM, 5 MAX CONTRAST jumper (version 5: 6 NATIVE 1440X720 on, 7 it was changed with the
+Lisa on, so the Lisa needs restarting for it to take effect); 3-4 H offset, 5-6 H limit, 7-8 V offset, 9-10 V limit.
 Version 2: 11 bit 0 scanlines, 1 SCANLINES jumper, 2 inverse video, 3 INVERSE VIDEO jumper at INV, 4 3A CPU ROM (also
 in byte 2), 5 CPU ROM switch at 3A, 6 Twiggy I/O ROM, 7 I/O ROM switch at Twiggy; 12 bits 0-1 RAM size (0-3 =
 512K-2M), 2-3 the RAM SIZE jumpers, 4 RAM size set from the web; version 3: 12 bit 5 Serial B to the WiFi board, 6 the Serial B
@@ -160,8 +162,9 @@ ESFloppy draws a copy of the on-screen menu on its OLED (ESFloppy `lisanetMenu.c
 - sends frames on ESFloppy's link input (`ESFLOPPY_COMM_BUS[4]`) in the control-frame format above, one-way:
   `C3 3C 96 69 | 0x90 | 0x00 | 14 | status bytes 0-13 | CRC-32`. Status bytes 0-12 are as above; byte 13 is the menu:
   bits 0-3 the highlighted item (0 ESP32 MODE, 1 RESOLUTION, 2 ADJUST HORIZ, 3 ADJUST VERT, 4 CPU SPEED,
-  5 MAX CONTRAST, 6 TV MENU, 7 SAVE SETTINGS, 8 EXIT; the 2026-11-02 build had no TV MENU row and used bits 0-2, with
-  6 SAVE SETTINGS and 7 EXIT), 4 coarse step, 5 adjusting V (else H), 6 adjust mode, 7 the menu is open.
+  5 MAX CONTRAST, 6 TV MENU, 7 NATIVE 1440X720, 8 SAVE SETTINGS, 9 EXIT; before control version 5 there was no
+  1440X720 row, so 7 was SAVE SETTINGS and 8 EXIT, and the 2026-11-02 build had no TV MENU row either and used bits
+  0-2, with 6 SAVE SETTINGS and 7 EXIT), 4 coarse step, 5 adjusting V (else H), 6 adjust mode, 7 the menu is open.
 
 Frames go out at once on a change (at most one per ~8 ms), every ~270 ms while the menu is up, and three times after it
 closes; ESFloppy drops its copy if none arrives for 800 ms. A frame starts only after the WiFi board's TX has been idle
