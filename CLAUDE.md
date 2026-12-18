@@ -172,7 +172,10 @@ its side succeeding both ways (catalog GET 200 after ~9 s, the TLS connect with 
 packet" from the Lisa, so bytes are being damaged on the Lisa side. Lisa Store 1.4 (github.com/wottle/LisaStore)
 waits 25 s (`fnTmoOp`) for that STATUS, so it is not the 9 s. Not yet known whether the board (big screen on:
 scrub address on video half-cycles, carve-out/BD read path) or the OS patch (Aurora68, screen memory/interrupts) is
-at fault: test the row ON with a STOCK OS next.
+at fault: test the row ON with a STOCK OS next. **Intermittent:** a later run with NATIVE ON loaded the catalog and
+installed an app fine (user, 2026-12-18), and several reloads since have not brought it back. The two failures came
+before any full power cycle after the flash (the FPGA had been flashed but not cold-booted), which the user suspects
+was the cause. Treated as resolved unless it returns; if it does, grab the XIAO log and try the stock-OS test.
 
 **Open / next:** nothing else in progress. Possible: suggest the OLED guard to
 Alex (user's OK pending); test the FujiNet above 19200 if wanted; the pre-existing `frame_width` 1-bit bug and the
