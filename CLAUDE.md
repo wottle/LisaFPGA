@@ -1,9 +1,23 @@
 # LisaFPGA — Project Notes for Claude
 
-## Current state (2026-11-03) -- read this first
+## Current state (2026-12-18) -- read this first
 
-**Git:** `fork/main` = `feature/lisanet-control` = the XIAO 0.21 commit (2026-11-03) (pushed to `mine` =
-github.com/wottle/LisaFPGA), working tree clean apart from untracked Vivado run files. Alex's upstream untouched.
+**Git (2026-12-18):** `main` = `feature/native-1440x720` (fast-forwarded, pushed to `mine` = github.com/wottle/LisaFPGA):
+native 1440x720 desktop with smoothed rows + XIAO 0.29. `feature/lisanet-control` was the LisaNet working branch and
+stops at 0.28 (`f21eccf`); it was not moved. Alex's upstream untouched. ESFloppy fork `main` = `lisanet` =
+`native-1440x720` = 1.0L5c (`e112682`). **Commits must be authored `wottle <wottle@users.noreply.github.com>`**: GitHub
+rejects pushes of commits with the private address, which this machine's git config still has.
+
+**On the board (2026-12-18):** FPGA = the smoothed native build, the COMMITTED `LisaFPGA.runs/impl_1/top.{bit,mcs}`
+(copy `tools/esp32_wifi_test/backup/fpga_smooth_2026-12-18.{bit,mcs}`), flashed and booted; ADJUST HORIZ moves the
+big picture (user). ESFloppy 1.0L5c. XIAO **0.29 installed** (user, 2026-12-18). ESProFile `81f33f3`. Die ~91 C in
+native mode; the user is building a fan mount for the LisaSlim case. Not yet tested: NATIVE ON with a stock OS (should
+change nothing). Details: the native 1440x720 paragraph below and `docs/native_1440x720.md`.
+
+### Before 2026-12 (kept for history; the "On the board" list below is superseded by the lines above)
+
+**Git (2026-11-03):** `fork/main` = `feature/lisanet-control` = the XIAO 0.21 commit (2026-11-03), working tree clean
+apart from untracked Vivado run files.
 History note: `abaa663` (prebuilt XIAO images, another session) landed on `main` while 0.18 was in progress; 0.18 was
 rebased onto it (`a6c1e87`), the images refreshed (`0f60626`), and the pre-rebase copy `c28898f` merged in (`d839347`)
 rather than force-pushed -- so 0.18 appears twice in the log with identical content. **Before pushing, fetch and check
@@ -161,7 +175,7 @@ testbench drives big_desktop with plain addresses and could not catch it. Third 
 cold-booted: settings persisted (user); committed on the branch (bitstream included), not pushed or merged. XIAO
 **0.29** = the "Native 1440x720" checkbox (SET reg 15; status byte 2 bits 6/7; web.cpp's SET range check was `reg > 14`
 and had to become 15): built, release images refreshed, handed over as `build/releases/lisanet_wifi-0.29.ino.bin`;
-install result not yet reported. **SMOOTHED rows (2026-12-18):** the 1,2,1,2 row doubling made alternate lines look
+installed and working (user, 2026-12-18). **SMOOTHED rows (2026-12-18):** the 1,2,1,2 row doubling made alternate lines look
 heavier, so `big_view` now shows rows A, half A + half B (188/256 shade), B per 3 screen rows (two reads per word, one
 word ahead; see `docs/native_1440x720.md`). Sim passes at both pixel clocks (mutation-checked). Build: WNS +0.617 /
 WHS +0.050, 0 failing setup/hold, 9 pulse-width entries, 23375 LUTs, 58 BRAM, 3 DSP; copy
