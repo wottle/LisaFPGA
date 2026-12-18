@@ -3,8 +3,8 @@
 ## Current state (2026-12-18) -- read this first
 
 **Git (2026-12-18):** `main` = `feature/native-1440x720` (fast-forwarded, pushed to `mine` = github.com/wottle/LisaFPGA):
-native 1440x720 desktop with smoothed rows + XIAO 0.29. `feature/lisanet-control` was the LisaNet working branch and
-stops at 0.28 (`f21eccf`); it was not moved. Alex's upstream untouched. ESFloppy fork `main` = `lisanet` =
+native 1440x720 desktop with smoothed rows + XIAO 0.29. `feature/lisanet-control` (the LisaNet working branch,
+at 0.28, fully merged) was deleted 2026-12-18. Alex's upstream untouched. ESFloppy fork `main` = `lisanet` =
 `native-1440x720` = 1.0L5c (`e112682`). **Commits must be authored `wottle <wottle@users.noreply.github.com>`**: GitHub
 rejects pushes of commits with the private address, which this machine's git config still has.
 
