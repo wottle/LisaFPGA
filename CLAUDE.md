@@ -135,7 +135,7 @@ side); CPU_board carves the words out of the system control latch (only while th
 half-cycle's address while the big screen is on; mem_board_2mb exports a snoop (a twin of the IOB chip-select
 register); settings block 16 -> 20 bytes (bytes 16-19 = version, flags, checksum of 0..17; old blocks load OFF);
 menu row 7 NATIVE 1440X720 (SAVE 8, EXIT 9; values ON/OFF/RESTART/1080ONLY); control version 5 (SET reg 15, status
-byte 2 bits 6-7); ESFloppy branch `native-1440x720` = 1.0L5c (OLED row "1440X720"). Simulation: `tools/sim/big_desktop/
+byte 2 bits 6-7); ESFloppy branch `native-1440x720` = 1.0L5c (OLED row "1440X720"; pushed to wottle/ESFloppy 2026-12-18, not merged). Simulation: `tools/sim/big_desktop/
 run.sh` PASSES at 74.25 and 148.5 MHz (and fails on a disabled snoop / flipped bit order); full-project RTL elaboration
 clean. **Production build 2026-12-17: WNS +0.219 / WHS +0.062, 0 failing setup/hold, 9 pulse-width entries; 23216
 LUTs, 58 BRAM (the copy = 32 RAMB36), 2 DSP.** Copy: `tools/esp32_wifi_test/backup/fpga_native_2026-12-17.{bit,mcs}`.
