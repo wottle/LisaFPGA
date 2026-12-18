@@ -36,8 +36,8 @@ module tb_big #(parameter real PIX_HALF = 6.734);   // 6.734 = 74.25 MHz, 3.367 
     logic [11:0] cx_adj = 0;
     logic [10:0] cy = 0;
     logic [10:0] x0 = 11'd240;
-    logic [3:0] bit_idx;
-    big_view view(.clk_pixel, .cx_adj, .cy, .x0, .rd_addr(rd_addr_view), .bit_idx);
+    logic pix_a, pix_b;
+    big_view view(.clk_pixel, .cx_adj, .cy, .x0, .rd_addr(rd_addr_view), .rd_data, .pix_a, .pix_b);
 
     // ---- RAM model: 1M words (2 MB) ----
     logic [15:0] mem [0:(1<<20)-1];
@@ -172,28 +172,46 @@ module tb_big #(parameter real PIX_HALF = 6.734);   // 6.734 = 74.25 MHz, 3.367 
         end
         $display("coherence check done (%0d errors so far)", errors);
 
-        // ---- 7. big_view: every pixel of sample rows against the image, x0 = 240 and 0 and 480 ----
+        // ---- 7. big_view: every pixel of sample rows against the image, x0 = 240 and 0 and 480. The raster is
+        //      driven as HDMI_Interface sees it: cx/cy counting a 2200 x 1125 frame, cx_adj registered from cx + 7
+        //      WITHOUT a wrap (so it runs to 2206 while cy has already moved on), starting 300 columns into the line
+        //      before, so the look-ahead across the line end (and, for row 0, the frame end) is exercised ----
         video_run = 0;
         use_view = 1;
         foreach (x0_list[k]) begin
             x0 = x0_list[k];
             foreach (row_list[r]) begin
-                cy = row_list[r];
-                repeat (4) @(posedge clk_pixel);
-                for (int c = -4; c < 1440 + 8; c++) begin
-                    @(posedge clk_pixel); cx_adj <= 12'(int'(x0) + c);
-                    // the result for column c-5 arrives now
-                    if (c - 5 >= 0 && c - 5 < 1440) begin
-                        automatic int col = c - 5;
-                        automatic int srow = 2 * (cy / 3) + ((cy % 3) != 0);
-                        automatic int w = srow * 90 + col / 16;
-                        automatic logic want = mem[base_words + w][15 - (col % 16)];
-                        #0.1;
-                        if (rd_data[bit_idx] !== want) begin
-                            errors++;
-                            if (errors < 20) $display("FAIL view x0=%0d y=%0d col=%0d: got %b want %b", x0, cy, col, rd_data[bit_idx], want);
+                automatic int yt = row_list[r];
+                automatic int cxc = 1900;
+                automatic int cyc = (yt == 0) ? 1124 : yt - 1;
+                automatic int hv[6], hy[6];
+                for (int i = 0; i < 6; i++) begin hv[i] = -1; hy[i] = -1; end
+                cy = 11'(cyc);
+                while (!(cyc == yt && cxc == 2199)) begin
+                    @(posedge clk_pixel); #0.1;
+                    // the screen pixel whose cx_adj was presented 5 clocks ago is on pix_a/pix_b now
+                    if (hy[4] == yt) begin
+                        automatic int d = (hv[4] >= 2200) ? hv[4] - 2200 : hv[4];
+                        automatic int col = d - int'(x0);
+                        if (col >= 0 && col < 1440) begin
+                            automatic int ra = 2 * (yt / 3) + ((yt % 3) == 2);
+                            automatic int rb = 2 * (yt / 3) + ((yt % 3) != 0);
+                            automatic logic wa = mem[base_words + ra * 90 + col / 16][15 - (col % 16)];
+                            automatic logic wb = mem[base_words + rb * 90 + col / 16][15 - (col % 16)];
+                            if (pix_a !== wa || pix_b !== wb) begin
+                                errors++;
+                                if (errors < 20) $display("FAIL view x0=%0d y=%0d col=%0d: got %b%b want %b%b",
+                                                          x0, yt, col, pix_a, pix_b, wa, wb);
+                            end
                         end
                     end
+                    for (int i = 5; i > 0; i--) begin hv[i] = hv[i-1]; hy[i] = hy[i-1]; end
+                    // the next clock: cx_adj <= cx + 7, then cx/cy advance
+                    hv[0] = cxc + 7;
+                    hy[0] = (cxc + 7 < 2200) ? cyc : (cyc == 1124 ? 0 : cyc + 1);   // 2200+ paints the next line
+                    cx_adj = 12'(cxc + 7);
+                    if (cxc == 2199) begin cxc = 0; cyc = (cyc == 1124) ? 0 : cyc + 1; end else cxc++;
+                    cy = 11'(cyc);
                 end
             end
         end

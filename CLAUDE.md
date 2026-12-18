@@ -161,8 +161,18 @@ testbench drives big_desktop with plain addresses and could not catch it. Third 
 cold-booted: settings persisted (user); committed on the branch (bitstream included), not pushed or merged. XIAO
 **0.29** = the "Native 1440x720" checkbox (SET reg 15; status byte 2 bits 6/7; web.cpp's SET range check was `reg > 14`
 and had to become 15): built, release images refreshed, handed over as `build/releases/lisanet_wifi-0.29.ino.bin`;
-install result not yet reported. Open question (user, 2026-12-18): the 720->1080 row doubling (1,2,1,2...) is a
-non-integer vertical scale; an integer-scaled alternative (e.g. 960x540 at 2x2) is being considered.
+install result not yet reported. **SMOOTHED rows (2026-12-18):** the 1,2,1,2 row doubling made alternate lines look
+heavier, so `big_view` now shows rows A, half A + half B (188/256 shade), B per 3 screen rows (two reads per word, one
+word ahead; see `docs/native_1440x720.md`). Sim passes at both pixel clocks (mutation-checked). Build: WNS +0.617 /
+WHS +0.050, 0 failing setup/hold, 9 pulse-width entries, 23375 LUTs, 58 BRAM, 3 DSP; copy
+`tools/esp32_wifi_test/backup/fpga_smooth_2026-12-18.{bit,mcs}`. JTAG-tested ("text looks much better", user),
+FLASHED 2026-12-18 and booted; committed on the branch. **OPEN BUG (2026-12-18): Lisa Store's catalog load fails
+("The FujiNet did not answer") with NATIVE 1440X720 ON and the patched OS, and works with it OFF.** The XIAO log shows
+its side succeeding both ways (catalog GET 200 after ~9 s, the TLS connect with pinned roots) plus a "dropped a bad
+packet" from the Lisa, so bytes are being damaged on the Lisa side. Lisa Store 1.4 (github.com/wottle/LisaStore)
+waits 25 s (`fnTmoOp`) for that STATUS, so it is not the 9 s. Not yet known whether the board (big screen on:
+scrub address on video half-cycles, carve-out/BD read path) or the OS patch (Aurora68, screen memory/interrupts) is
+at fault: test the row ON with a STOCK OS next.
 
 **Open / next:** nothing else in progress. Possible: suggest the OLED guard to
 Alex (user's OK pending); test the FujiNet above 19200 if wanted; the pre-existing `frame_width` 1-bit bug and the

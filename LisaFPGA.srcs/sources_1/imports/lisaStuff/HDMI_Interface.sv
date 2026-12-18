@@ -1191,8 +1191,9 @@ module HDMI_Interface #(
     // --- Native 1440x720 (big_desktop.sv; LisaFPGA fork) --------------------------------------------------------
     // While the OS has the big screen on, the 1080p picture comes from big_desktop's copy instead of the framebuffer:
     // 1440 columns 1:1 from the same horizontal offset as the normal picture (clamped to the 480 px of room), and
-    // the 720 rows stretched to 1080 by showing each source row once, then the next twice, alternately -- source row
-    // = 2*(y/3) + (y%3 != 0). No crop, no scanlines. big_live switches only at the start of a frame.
+    // the 720 rows stretched smoothly to 1080: every 3 screen rows show desktop row A, half A + half B, then B, so
+    // each desktop row gets 1.5 rows of light (the middle row is a half shade where A and B differ; see big_view).
+    // No crop, no scanlines. big_live switches only at the start of a frame.
     (* ASYNC_REG = "TRUE" *) logic big_on_int = 1'b0, big_on_sync = 1'b0;
     (* ASYNC_REG = "TRUE" *) logic big_invid_int = 1'b0, big_invid_sync = 1'b0;
     logic big_live = 1'b0;
@@ -1205,16 +1206,18 @@ module HDMI_Interface #(
         big_x     <= (h_rom_x_active > 11'd480) ? 11'd480 : h_rom_x_active;   // (a 3A board's offset can reach 704)
         big_x_end <= big_x + 11'd1440;
     end
-    // Address and bit, timed so big_rd_data (a 3-clock read) lands on the same clock as pixel_word does below:
-    // cx_adj -> big_rd_addr (+2) -> big_rd_data and big_bit5 (+5). See big_view in big_desktop.sv.
-    logic [3:0] big_bit5;
+    // The screen pixel's two desktop pixels, timed to land on the same clock as pixel_word does below (cx_adj + 5).
+    // See big_view in big_desktop.sv.
+    logic big_pix_a, big_pix_b;
     big_view big_pixel_map(
         .clk_pixel(clk_pixel),
         .cx_adj(cx_adj),
         .cy(cy),
         .x0(big_x),
         .rd_addr(big_rd_addr),
-        .bit_idx(big_bit5)
+        .rd_data(big_rd_data),
+        .pix_a(big_pix_a),
+        .pix_b(big_pix_b)
     );
 
     // Two reads of the framebuffer per output pixel (primary + secondary). Both are reads of the same array from the
@@ -1264,8 +1267,10 @@ module HDMI_Interface #(
         //   not blending -> primary only, so 0 (black) or 3 (full white), exactly as before
         //   blending     -> 2/3 primary + 1/3 secondary, giving the two intermediate greys
         if (big_live) begin
-            // Native 1440x720: the first pixel of a word is its MSB, as the Lisa's shift register sends it; no scanlines
-            pixel_level <= (big_rd_data[big_bit5] ^ big_invid_sync) ? 2'd3 : 2'd0;
+            // Native 1440x720: both desktop pixels white -> 3, both black -> 0, one of each (the blended middle row of
+            // each three) -> 1, which pixel_shade shows as a HALF shade in big mode (not the 1024x768 third); no scanlines
+            pixel_level <= ((big_pix_a ^ big_invid_sync) && (big_pix_b ^ big_invid_sync)) ? 2'd3 :
+                           ((big_pix_a ^ big_invid_sync) || (big_pix_b ^ big_invid_sync)) ? 2'd1 : 2'd0;
         end else if (in_scanline_stage5) begin
             pixel_level <= 2'd0;
         end else if (blend_en_stage4) begin
@@ -1571,20 +1576,26 @@ module HDMI_Interface #(
     // ever has to run at 148.5MHz (1080p60) rather than 65MHz, where the combinational version was the most
     // likely thing to fail timing.
     logic [7:0] white_level;
-    logic [15:0] shade_third, shade_two_thirds;
-    logic [7:0] white_q, shade_1of3, shade_2of3, pixel_shade;
+    logic [15:0] shade_third, shade_two_thirds, shade_half_full;
+    logic [7:0] white_q, shade_1of3, shade_2of3, shade_half, shade_low, pixel_shade;
     assign white_level = {(6'h3f - CONT_sync), 2'b00};
     assign shade_third = white_level * 16'd85;
     assign shade_two_thirds = white_level * 16'd171;
+    // The native 1440x720 desktop's blended row is half light, half dark. A display shows code values on a gamma
+    // curve, so half the light is about 188/256 of white, not 128/256 (which would look too dark and make the
+    // blended rows of black lines read as heavy).
+    assign shade_half_full = white_level * 16'd188;
     always_ff @(posedge clk_pixel) begin
         white_q    <= white_level;
         shade_1of3 <= shade_third[15:8];
         shade_2of3 <= shade_two_thirds[15:8];
+        shade_half <= shade_half_full[15:8];
+        shade_low  <= big_live ? shade_half : shade_1of3;   // level 1: big mode's half, else 1024x768's third
     end
     always_comb begin
         case (pixel_level)
             2'd0: pixel_shade = 8'h00;
-            2'd1: pixel_shade = shade_1of3;
+            2'd1: pixel_shade = shade_low;
             2'd2: pixel_shade = shade_2of3;
             default: pixel_shade = white_q;
         endcase

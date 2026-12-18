@@ -227,40 +227,101 @@ endmodule
 
 // ---------------------------------------------------------------------------------------------
 // big_view -- the pixel-clock side of the native 1440x720 desktop, used by HDMI_Interface. Turns the (latency-
-// compensated) HDMI column and the current row into a word address for big_desktop's copy and the bit to take from
-// the word that comes back. Timing, in clk_pixel cycles after cx_adj: rd_addr is registered at +2, big_desktop's
-// read returns the word at +5, and bit_idx is valid at +5 too -- the same +5 at which HDMI_Interface's own
-// framebuffer word arrives, so the two paths share the rest of its pipeline.
-// Rows: 720 source rows stretched to 1080 by showing each row once, then the next twice, alternately:
-// source row = 2*(y/3) + (y%3 != 0). Columns: 1:1 from x0.
+// compensated) HDMI column and the current row into reads of big_desktop's copy, and hands back, for each screen
+// pixel, the two desktop pixels it is made of: pix_a and pix_b, valid 5 clk_pixel cycles after cx_adj -- the same +5
+// at which HDMI_Interface's own framebuffer word arrives, so the two paths share the rest of its pipeline.
+//
+// Rows: 720 desktop rows fill the 1080 screen rows, 1.5 screen rows each, SMOOTHED: every 3 screen rows show
+// desktop row A, then half A + half B, then B (A = 2k, B = 2k+1). So pix_a = pix_b except on the middle row, and
+// HDMI_Interface shows white, black, or -- where they differ -- a half shade. Every desktop row thus gets exactly
+// 1.5 rows' worth of light, instead of the old 1, 2, 1, 2 pattern that made alternate lines look heavier.
+// Columns: 1:1 from x0.
+//
+// Two reads per 16-pixel word (row A and row B), time-multiplexed on big_desktop's single read port: the read
+// side runs one word (16 columns) AHEAD of the screen -- the A word is addressed in phases 0-7, the B word in
+// phases 8-15, each captured from the read port mid-way (phases 2 and 10, three clocks after its address) -- and
+// both are moved into the shifting pair at phase 0 of the screen word. Looking 16 columns ahead also crosses the
+// end of a line: the first word of a line is read at the end of the previous one, so cx_adj + 16 wraps at the
+// 1080p line length (2200, both rates) and the row comes from the NEXT line (cy_next). cy is registered once here so
+// it pairs with cx_adj, which HDMI_Interface registers from cx.
 // ---------------------------------------------------------------------------------------------
 module big_view (
     input  logic        clk_pixel,
-    input  logic [11:0] cx_adj,       // HDMI column, already advanced by the pipeline latency
-    input  logic [10:0] cy,           // HDMI row
+    input  logic [11:0] cx_adj,       // HDMI column, already advanced by the pipeline latency (registered from cx)
+    input  logic [10:0] cy,           // HDMI row (pairs with cx, so registered once here)
     input  logic [10:0] x0,           // left edge of the 1440-wide picture
     output logic [15:0] rd_addr = 16'd0,
-    output logic [3:0]  bit_idx = 4'd0  // bit of the returned word to show: 15 = the leftmost pixel of the word
+    input  logic [15:0] rd_data,      // big_desktop's read port: 3 clk_pixel cycles after rd_addr
+    output logic        pix_a = 1'b0, // the screen pixel's upper desktop pixel (raw bit, before INVID)
+    output logic        pix_b = 1'b0  // its lower one (= pix_a except on the blended middle row of each three)
 );
-    (* rom_style = "distributed" *) logic [9:0] src_row_lut [0:1079];
-    initial for (int y = 0; y < 1080; y++) src_row_lut[y] = 10'(2 * (y / 3) + ((y % 3) != 0 ? 1 : 0));
+    localparam int FRAME_W = 2200;    // 1080p30 and 1080p60 share the 2200 x 1125 frame
+    localparam int FRAME_H = 1125;
+    localparam int LOOK    = 16;      // read one word ahead
 
-    // Row base, from cy only -- constant along a line, so its two registers of lag cost nothing
-    logic [9:0] src_row = 10'd0;
-    (* use_dsp = "yes" *) logic [15:0] row_base = 16'd0;
-    always_ff @(posedge clk_pixel) begin
-        src_row  <= (cy < 11'd1080) ? src_row_lut[cy] : 10'd0;
-        row_base <= 16'(src_row) * 16'd90;                  // 90 words of 16 pixels per row
+    (* rom_style = "distributed" *) logic [9:0] row_a_lut [0:1079];
+    (* rom_style = "distributed" *) logic [9:0] row_b_lut [0:1079];
+    initial for (int y = 0; y < 1080; y++) begin
+        row_a_lut[y] = 10'(2 * (y / 3) + ((y % 3) == 2 ? 1 : 0));
+        row_b_lut[y] = 10'(2 * (y / 3) + ((y % 3) != 0 ? 1 : 0));
     end
 
-    logic [11:0] col = 12'd0;
-    logic [3:0]  b2 = 4'd0, b3 = 4'd0, b4 = 4'd0;
+    // cy and the row after it, both paired with cx_adj
+    logic [10:0] cy_q = 11'd0, cy_next = 11'd0;
     always_ff @(posedge clk_pixel) begin
-        col     <= cx_adj - 12'(x0);                        // +1
-        rd_addr <= row_base + 16'(col[10:4]);               // +2
-        b2      <= ~col[3:0];                               // +2: column 0 of a word is its MSB
-        b3      <= b2;
-        b4      <= b3;
-        bit_idx <= b4;                                      // +5
+        cy_q    <= cy;
+        cy_next <= (cy == 11'(FRAME_H - 1)) ? 11'd0 : cy + 11'd1;
+    end
+
+    // +1: the look-ahead column within its line, and that line
+    logic [11:0] pw1 = 12'd0;
+    logic [10:0] y1 = 11'd0;
+    // +2: column relative to the picture, the two desktop rows
+    logic [11:0] col2 = 12'd0;
+    logic [9:0]  ra2 = 10'd0, rb2 = 10'd0;
+    // +3: their word bases
+    logic [11:0] col3 = 12'd0;
+    (* use_dsp = "yes" *) logic [15:0] base_a3 = 16'd0, base_b3 = 16'd0;
+    // +4 .. +7: the phase of the look-ahead column, following rd_addr to the read port's output
+    logic [3:0]  ph4 = 4'd0, ph5 = 4'd0, ph6 = 4'd0, ph7 = 4'd0;
+    logic [15:0] next_a = 16'd0, next_b = 16'd0;   // the look-ahead word pair, as captured
+    logic [15:0] word_a = 16'd0, word_b = 16'd0;   // the pair being shown
+
+    always_ff @(posedge clk_pixel) begin
+        if (cx_adj >= 12'(FRAME_W - LOOK)) begin
+            pw1 <= cx_adj - 12'(FRAME_W - LOOK);                 // (cx_adj itself runs on to FRAME_W + 6)
+            y1  <= cy_next;
+        end else begin
+            pw1 <= cx_adj + 12'(LOOK);
+            y1  <= cy_q;
+        end
+
+        col2 <= pw1 - 12'(x0);
+        ra2  <= (y1 < 11'd1080) ? row_a_lut[y1] : 10'd0;
+        rb2  <= (y1 < 11'd1080) ? row_b_lut[y1] : 10'd0;
+
+        col3    <= col2;
+        base_a3 <= 16'(ra2) * 16'd90;                            // 90 words of 16 pixels per row
+        base_b3 <= 16'(rb2) * 16'd90;
+
+        rd_addr <= (col3[3] ? base_b3 : base_a3) + 16'(col3[10:4]);   // +4: A in phases 0-7, B in 8-15
+        ph4 <= col3[3:0];
+        ph5 <= ph4;
+        ph6 <= ph5;
+        ph7 <= ph6;                                              // +7: rd_data is the word addressed at +4
+        if (ph7 == 4'd2)  next_a <= rd_data;
+        if (ph7 == 4'd10) next_b <= rd_data;
+
+        // +5 out. ph4 is also the phase of the SCREEN column (16 behind the look-ahead): at phase 0 the screen
+        // enters the word whose pair was captured last.
+        if (ph4 == 4'd0) begin
+            word_a <= next_a;
+            word_b <= next_b;
+            pix_a  <= next_a[15];                                // the first pixel of a word is its MSB
+            pix_b  <= next_b[15];
+        end else begin
+            pix_a  <= word_a[~ph4];
+            pix_b  <= word_b[~ph4];
+        end
     end
 endmodule
