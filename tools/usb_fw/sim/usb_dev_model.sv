@@ -35,6 +35,7 @@ module usb_dev_model #(
     realtime last_sof_t = 0;
     real   max_sof_jitter = 0;
     bit    corrupt_next_crc = 0;
+    bit    short_eop = 0;                               // end every packet with a 200 ns SE0 (a VL812 hub quirk)
     int    nak_ep1 = 0;
     byte   last_setup [8];
     logic [6:0] my_addr = 0;
@@ -152,7 +153,7 @@ module usb_dev_model #(
                 lvl = !lvl; {odp, odm} = LS ? {!lvl, lvl} : {lvl, !lvl}; #(T); ones = 0;
             end
         end
-        {odp, odm} = 2'b00; #(2 * T);
+        {odp, odm} = 2'b00; if (short_eop) #(200.0); else #(2 * T);
         {odp, odm} = LS ? 2'b01 : 2'b10; #(T);
         drv = 0;
     endtask

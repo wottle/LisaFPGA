@@ -6,7 +6,7 @@
 //   0x0000_0000 - 0x0000_7FFF   32 KB RAM, code + data, initialised from FIRMWARE ($readmemh, 32-bit words)
 //   0x1000_0000                 W  debug word (dbg_word output)
 //   0x1000_0004                 R  free-running microsecond counter
-//   0x1000_0008                 W  console byte (simulation only: printed with $write)
+//   0x1000_0008                 W  console byte (simulation: printed with $write; hardware: con_word)
 //   0x1000_0010                 W  keyboard keys 0-3 (key_0 in [7:0])
 //   0x1000_0014                 W  [7:0] key_4, [15:8] key_5, [23:16] modifiers; writing it emits the report
 //   0x1000_0018                 W  mouse: [2:0] buttons, [15:8] dx, [23:16] dy; writing it emits the report
@@ -31,7 +31,10 @@ module usb_softcpu #(
     output logic [55:0] kbd_data,        // {modifiers, key_5 .. key_0}
     output logic        mouse_report,
     output logic [18:0] mouse_data,      // {buttons[2:0], dx, dy}
-    output logic [31:0] dbg_word
+    output logic [31:0] dbg_word,
+    // The firmware's log in hardware: {strobe, time in ~1.024 ms units (wraps every ~1 s), byte}. strobe is
+    // high for one clock per character; the USB ILA stores only those samples in a DEBUG_USB_ILA build.
+    output logic [18:0] con_word
 );
     localparam RAM_WORDS = 8192;
 
@@ -122,17 +125,21 @@ module usb_softcpu #(
     always_ff @(posedge clk) begin
         kbd_report   <= 1'b0;
         mouse_report <= 1'b0;
+        con_word[18] <= 1'b0;
         if (reset) begin
-            dbg_word <= '0; kbd_data <= '0; mouse_data <= '0;
+            dbg_word <= '0; kbd_data <= '0; mouse_data <= '0; con_word <= '0;
         end else if (bus_wr && sel_mmio && mem_addr[15:12] == 4'h0) begin
             case (mem_addr[7:0])
                 8'h00: dbg_word <= mem_wdata;
                 8'h10: kbd_data[31:0] <= mem_wdata;
                 8'h14: begin kbd_data[55:32] <= mem_wdata[23:0]; kbd_report <= 1'b1; end
                 8'h18: begin mouse_data <= {mem_wdata[2:0], mem_wdata[15:8], mem_wdata[23:16]}; mouse_report <= 1'b1; end
-                // synthesis translate_off
-                8'h08: $write("%c", mem_wdata[7:0]);
-                // synthesis translate_on
+                8'h08: begin
+                    con_word <= {1'b1, us_count[19:10], mem_wdata[7:0]};
+                    // synthesis translate_off
+                    $write("%c", mem_wdata[7:0]);
+                    // synthesis translate_on
+                end
                 default: ;
             endcase
         end

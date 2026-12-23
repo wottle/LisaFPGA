@@ -157,6 +157,7 @@ module usb_sie #(
     // receiver
     logic [5:0]  rx_cnt;
     logic        jl_prev, rx_lvl, synced, stuff_err, babble;
+    logic [2:0]  se0_run;                      // consecutive SE0 clocks in S_RX (short-EOP detection)
     logic [2:0]  zeros, r_ones;
     logic [7:0]  rsh;
     logic [2:0]  r_bitpos;
@@ -286,7 +287,7 @@ module usb_sie #(
             if (stuff) begin
                 lvl <= !lvl; stuff <= 1'b0; ones <= 0;
             end else if (last_done) begin
-                if (pkt_kind == K_PRE) begin        // no EOP after PRE: idle (J) for 4 FS bits
+                if (pkt_kind == K_PRE) begin        // no EOP after PRE: idle (J) for 16 FS bits (spec minimum 4; some hub chips need longer, 2026-12-22)
                     lvl <= 1'b1; cnt <= 0; state <= S_PRE_IDLE;
                 end else begin
                     drv_se0 <= 1'b1; cnt <= 0; state <= S_TX_EOP;
@@ -314,7 +315,7 @@ module usb_sie #(
         end
 
         S_PRE_IDLE: if (bit_tick) begin
-            if (cnt == 3) launch(pkt_after_pre, 1'b0, 1'b1);
+            if (cnt == 15) launch(pkt_after_pre, 1'b0, 1'b1);
             else cnt <= cnt + 1;
         end
 
@@ -351,7 +352,7 @@ module usb_sie #(
             wait_cnt <= wait_cnt + 1;
             if (!se0 && !jl) begin                  // K: start of SYNC
                 rx_cnt <= 1; rx_lvl <= 1'b1; synced <= 1'b0; zeros <= 0; r_ones <= 0;
-                stuff_err <= 1'b0; babble <= 1'b0; r_bitpos <= 0; r_nbytes <= 0; r_bits <= 0;
+                stuff_err <= 1'b0; babble <= 1'b0; r_bitpos <= 0; r_nbytes <= 0; r_bits <= 0; se0_run <= 0;
                 r_crc <= 16'hFFFF; state <= S_RX;
             end else if (wait_cnt == (c_ls ? 24 * LS_DIV : 24 * FS_DIV))
                 finish(ST_TIMEOUT);
@@ -359,6 +360,12 @@ module usb_sie #(
 
         S_RX: begin
             rx_cnt <= (jl != jl_prev) ? 1 : ((rx_cnt == div - 1) ? 0 : rx_cnt + 1);
+            // EOP seen on 6 consecutive clocks (100 ns) also ends the packet. A VIA VL812 hub with a
+            // low-speed device on one of its own ports repeats low-speed replies from behind another hub with
+            // a FULL-speed-length EOP (~12 clocks); the mid-bit sample below lands 20 clocks after the D+
+            // edge and misses it, leaving the receiver to time out as babble (2026-12-22, ILA-captured).
+            se0_run <= se0 ? ((se0_run == 3'd7) ? 3'd7 : se0_run + 1) : 3'd0;
+            if (se0 && se0_run == 3'd5) state <= S_RX_DONE;
             if (rx_cnt == div / 2) begin
                 if (se0) begin
                     state <= S_RX_DONE;
@@ -411,7 +418,7 @@ module usb_sie #(
             else begin
                 r_len    <= r_nbytes - 3;
                 after_tx <= N_ACK;
-                gap_bits <= 4; cnt <= 0; bit_cnt <= 0;
+                gap_bits <= c_ls ? 4'd5 : 4'd4; cnt <= 0; bit_cnt <= 0;   // +1 at low speed: the EOP may now be detected early
                 state    <= S_GAP;
             end
         end

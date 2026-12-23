@@ -158,6 +158,18 @@ module tb_sie;
         read_rx(p, 8, d);
         check(r[3:0] == 4 && r[23:16] == 8'h4B && d[2] == 8'h06, $sformatf("%s retry after CRC error -> DATA1 resent", sp));
 
+        // a hub that cuts the EOP to full-speed length (200 ns): NAK and data must still be received
+        if (ls) begin
+            ls_dev.short_eop = 1;
+            xfer(p, IN, 5, 1, 0, ls, 0, r);
+            check(r[3:0] == 2, $sformatf("LS short EOP: EP1 NAK still received (status %0d)", r[3:0]));
+            ls_dev.queue_report('{8'h00, 8'h00, 8'h07, 8'h00, 8'h00, 8'h00, 8'h00, 8'h00});
+            xfer(p, IN, 5, 1, 0, ls, 0, r);
+            read_rx(p, 8, d);
+            check(r[3:0] == 4 && r[14:8] == 8 && d[2] == 8'h07, $sformatf("LS short EOP: EP1 report received (status %0d)", r[3:0]));
+            ls_dev.short_eop = 0;
+        end
+
         // back-to-back INs for 5 ms: every SOF must stay on time (the frame guard)
         if (ls) ls_dev.nak_ep1 = 100000; else fs_dev.nak_ep1 = 100000;
         repeat (ls ? 400 : 2000) xfer(p, IN, 5, 1, 0, ls, 0, r);

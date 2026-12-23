@@ -1,12 +1,35 @@
 # LisaFPGA — Project Notes for Claude
 
-## Current state (2026-12-18) -- read this first
+## Current state (2026-12-23) -- read this first
 
 **Git (2026-12-18):** `main` = `feature/native-1440x720` (fast-forwarded, pushed to `mine` = github.com/wottle/LisaFPGA):
 native 1440x720 desktop with smoothed rows + XIAO 0.29. `feature/lisanet-control` (the LisaNet working branch,
 at 0.28, fully merged) was deleted 2026-12-18. Alex's upstream untouched. ESFloppy fork `main` = `lisanet` =
 `native-1440x720` = 1.0L5c (`e112682`). **Commits must be authored `wottle <wottle@users.noreply.github.com>`**: GitHub
 rejects pushes of commits with the private address, which this machine's git config still has.
+
+**On the board (2026-12-23):** FPGA = the USB-fix build, the COMMITTED `LisaFPGA.runs/impl_1/top.{bit,mcs}` (copy
+`tools/esp32_wifi_test/backup/fpga_usbfix_2026-12-23.{bit,mcs}`): WNS +0.355 / WHS +0.026, 0 failing setup/hold, 9
+pulse-width entries, 23390 LUTs, 58 BRAM. JTAG-tested (user), then flashed. Other parts as on 2026-12-18 below.
+
+**USB hub / KVM fixes (2026-12-23), github.com/wottle/LisaFPGA issue #2 (reporter snhirsch: ATEN CS1768 KVM + hub):**
+- **USB pins at `DRIVE 4` (XDC; default was 12, and the board has no series resistors).** A small USB switch (VIA
+  2109:2815, own 5 V supply) plugged straight in ignored every SETUP. Cold starts: 12 mA 0/3, 8 mA 1/3, 4 mA 5/5, plus
+  its switch button; behind a powered hub 7/7 even at 12 mA. All other devices still fine at 4 mA, long cable included.
+  Once upset, its EP0 stays locked (EP1 still answers) and a bus reset does not clear it: unplug its USB AND its 5 V
+  for ~10 s between tests, or the result means nothing. Waiting longer (5 s) did NOT help.
+- **Short EOPs:** with a low-speed device on the inner VL812 of a 7-port hub (ports 1-4), that chip repeats low-speed
+  replies from behind another hub (the Apple keyboard's) with a ~200 ns full-speed EOP; usb_sie missed the end and
+  reported BABBLE. `usb_sie.sv` S_RX `se0_run` now ends the packet after 6 samples of SE0. tb_sie covers it (`short_eop`).
+- Also: SET_PORT_POWER on every port of ganged hubs; first request is GET_DESCRIPTOR(64) with ~0.8 s of retries; hub
+  ports get 3 reset tries and handle C_PORT_ENABLE; PRE idle 4 -> 16 FS bits (harmless); more firmware logging.
+- **Fast experiments (no 2 h rebuild):** `build.ps1` -> `usb_fw_mem2init.awk` -> `patch_usb_fw.tcl` swaps the firmware
+  (and optionally the USB drive strength) into a routed `DEBUG_USB_ILA` checkpoint in minutes, same .ltx; the current one is
+  `backup/fpga_usbdbg4_2026-12-23_routed.dcp`. `usb_log_session.tcl` records the firmware log, `usb_raw_session.tcl` +
+  `decode_usb_csv.awk` the wire. NEVER flash a debug build. `sim/run.sh` can now run benches in parallel (tb_nest ~45 min).
+- **Open:** issue #2 waits for the reporter's test. Key repeat = VSIR on DOTCK (ask CPU speed). Issue #1 (right-edge
+  artifacts at 1080p60, not heat: there from a cold start; not reproduced here) waits for the reporter's video.
+  Not committed: `tools/sync_upstream.sh` + local `upstream` branch (Alex's 1ff2ee5 conflicts in program_board.sh).
 
 **On the board (2026-12-18):** FPGA = the smoothed native build, the COMMITTED `LisaFPGA.runs/impl_1/top.{bit,mcs}`
 (copy `tools/esp32_wifi_test/backup/fpga_smooth_2026-12-18.{bit,mcs}`), flashed and booted; ADJUST HORIZ moves the

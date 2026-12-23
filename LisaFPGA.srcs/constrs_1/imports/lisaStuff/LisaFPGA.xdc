@@ -590,14 +590,16 @@ set_property -dict {PACKAGE_PIN T10 IOSTANDARD LVCMOS33} [get_ports {PD_EXTPROFI
 set_property -dict {PACKAGE_PIN R10 IOSTANDARD LVCMOS33} [get_ports HDD_SRC]
 
 ## Keyboard Interface
-set_property -dict {PACKAGE_PIN C10 IOSTANDARD LVCMOS33} [get_ports KBD_DN]
-set_property -dict {PACKAGE_PIN C11 IOSTANDARD LVCMOS33} [get_ports KBD_DP]
+## DRIVE 4 on the USB data pins (default 12): they have no series resistors, and a USB switch (VIA 2109:2815)
+## plugged straight in ignored our packets at 12 mA. Cold starts, 2026-12-23: 12 mA 0/3, 8 mA 1/3, 4 mA 5/5.
+set_property -dict {PACKAGE_PIN C10 IOSTANDARD LVCMOS33 DRIVE 4} [get_ports KBD_DN]
+set_property -dict {PACKAGE_PIN C11 IOSTANDARD LVCMOS33 DRIVE 4} [get_ports KBD_DP]
 set_property -dict {PACKAGE_PIN D10 IOSTANDARD LVCMOS33} [get_ports KBD]
 set_property -dict {PACKAGE_PIN B12 IOSTANDARD LVCMOS33} [get_ports KBD_SEL]
 
 ## Mouse Interface
-set_property -dict {PACKAGE_PIN A9 IOSTANDARD LVCMOS33} [get_ports MOUSE_DN]
-set_property -dict {PACKAGE_PIN A10 IOSTANDARD LVCMOS33} [get_ports MOUSE_DP]
+set_property -dict {PACKAGE_PIN A9 IOSTANDARD LVCMOS33 DRIVE 4} [get_ports MOUSE_DN]
+set_property -dict {PACKAGE_PIN A10 IOSTANDARD LVCMOS33 DRIVE 4} [get_ports MOUSE_DP]
 set_property -dict {PACKAGE_PIN U9 IOSTANDARD LVCMOS33} [get_ports {M_LISA[0]}]
 set_property -dict {PACKAGE_PIN V9 IOSTANDARD LVCMOS33} [get_ports {M_LISA[1]}]
 set_property -dict {PACKAGE_PIN U7 IOSTANDARD LVCMOS33} [get_ports {M_LISA[2]}]

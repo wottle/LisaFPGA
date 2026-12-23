@@ -232,6 +232,7 @@ module top(
     // Compiles an ILA capturing the raw USB lines and each port's descriptor registers, for bring-up.
     // Requires tools/vivado_scripts/add_usb_ila.tcl to have been run once.
     localparam logic DEBUG_USB_ILA = 1'b0;    // OFF for production; check WHS on any build that toggles it
+                                               // (soft-CPU host: the ILA also carries the firmware log). Never flash a build with it ON.
 
     // The internal Verilog SCC is now working, so enable the transceivers that hook it to the serial bus instead of using the external SCC
     assign INTERNAL_SCC_EN = 1'b0;
@@ -1351,6 +1352,7 @@ module top(
     logic [55:0] sc_kbd_data;
     logic [18:0] sc_mouse_data;
     logic [31:0] sc_dbg;
+    logic [18:0] sc_con;
 
     `ifndef SIMULATION
     generate
@@ -1365,17 +1367,19 @@ module top(
             .usb_oe({usb_oe_port1, usb_oe_port0}),
             .kbd_report(sc_kbd_report), .kbd_data(sc_kbd_data),
             .mouse_report(sc_mouse_report), .mouse_data(sc_mouse_data),
-            .dbg_word(sc_dbg)
+            .dbg_word(sc_dbg), .con_word(sc_con)
         );
         // the per-port signals of the m1nl cores, which this build does not have
         assign {usb_typ_port0, usb_typ_port1, usb_report_port0, usb_report_port1} = '0;
         assign {usb_conerr_port0, usb_conerr_port1, usb_key_modifiers_port0, usb_key_modifiers_port1} = '0;
         assign {usb_keys_port0, usb_keys_port1, usb_mouse_btn_port0, usb_mouse_btn_port1} = '0;
         assign {usb_mouse_dx_port0, usb_mouse_dx_port1, usb_mouse_dy_port0, usb_mouse_dy_port1} = '0;
-        assign usb_regs_port0 = {32'd0, sc_dbg};      // the ILA's debug probe shows the firmware's debug word
-        assign usb_regs_port1 = '0;
+        // The ILA's port-0 debug probe carries the firmware's log, {strobe, ~ms, byte} (capture_usb_ila.tcl
+        // usb_arm_log / usb_fetch_log); port 1's carries the low bits of its debug word.
+        assign usb_regs_port0 = {45'd0, sc_con};
+        assign usb_regs_port1 = {32'd0, sc_dbg};
     end else begin : g_usb_m1nl
-        assign {sc_kbd_report, sc_mouse_report, sc_kbd_data, sc_mouse_data, sc_dbg} = '0;
+        assign {sc_kbd_report, sc_mouse_report, sc_kbd_data, sc_mouse_data, sc_dbg, sc_con} = '0;
 
         usb_hid_host_dual_rom usb_ucode_rom (
             .clk(usbclk_core),

@@ -167,7 +167,6 @@ proc usb_arm_history {{port 1}} {
     set_property TRIGGER_COMPARE_VALUE eq1'b1 [_up usb_dm_out_port${port}]
     set_property CONTROL.CAPTURE_MODE BASIC $ila
     set_property CONTROL.CAPTURE_CONDITION AND $ila
-    set_property CAPTURE_COMPARE_VALUE eq1'b1 [_up usb_oe_port${port}]
     set_property CONTROL.TRIGGER_POSITION 3900 $ila
     puts "Armed: port $port, storing only host-driven samples, trigger on the SETUP's first K."
 }
@@ -228,3 +227,123 @@ proc usb_fetch {{tag usb}} {
 
 puts "Loaded. Arm: usb_arm_attach | usb_arm_device | usb_arm_host | usb_arm_history | usb_arm_enum | usb_snapshot   (optional port: 1=KBD default, 0=MOUSE)"
 puts "       Run: usb_run -> (plug device in) -> usb_status -> usb_fetch <tag>"
+
+# ============================================================================================
+# FIRMWARE LOG (soft-CPU builds with DEBUG_USB_ILA = 1, from 2026-12-22)
+#
+# The port-0 debug probe carries usb_softcpu's con_word = {strobe, ~ms (us_count[19:10]), byte}: one
+# sample per character the firmware logs. Storage qualification keeps only those samples, so the 4096-deep
+# buffer holds the first 4096 characters after the trigger (the first character).
+#
+#     usb_arm_log [depth] ;# arm on the next log character (depth 2048 by default); then switch the Lisa on
+#     usb_run          ;# (as for the other captures)
+#     ...plug things in, type...
+#     usb_status       ;# SAMPLE_COUNT climbs as characters arrive; the core triggers on the first one
+#     usb_fetch_log t  ;# stops the capture, writes ila_t.csv and the decoded text ila_t.txt
+#
+# The core uploads only once FULL: wiggle a mouse to finish a capture (each mouse report logs ~12 characters).
+# ============================================================================================
+proc _ulogprobe {} {
+    foreach frag {con_word sc_con usb_dbg_port0 usb_regs_port0} {
+        set hits [get_hw_probes -quiet -of_objects [_uila] -filter "NAME =~ *${frag}*"]
+        foreach h $hits { if {[get_property WIDTH $h] == 19} { return $h } }
+    }
+    error "No 19-bit log probe found (con_word / usb_dbg_port0). Run usb_probes to see what exists."
+}
+
+proc usb_arm_log {{depth 2048}} {
+    set ila [_uila]
+    _ureset
+    set_property CONTROL.DATA_DEPTH $depth $ila
+    set p [_ulogprobe]
+    set_property TRIGGER_COMPARE_VALUE eq19'b1XXXXXXXXXXXXXXXXXX $p
+    set_property CONTROL.CAPTURE_MODE BASIC $ila
+    set_property CONTROL.CAPTURE_CONDITION AND $ila
+    set_property CAPTURE_COMPARE_VALUE eq19'b1XXXXXXXXXXXXXXXXXX $p
+    set_property CONTROL.TRIGGER_POSITION 0 $ila
+    puts "Armed on [get_property NAME $p]: the first $depth firmware log characters. To fill the buffer\n(the core only uploads once FULL), wiggle a mouse: every mouse report is logged."
+}
+
+proc usb_fetch_log {{tag usblog}} {
+    set ila [_uila]
+    set st [usb_status]
+    if {![string match -nocase "*FULL*" $st]} {
+        error "Core is '$st', not FULL. Wiggle a mouse to log more characters, then retry (uploading now discards it)."
+    }
+    set p [_ulogprobe]
+    set d [upload_hw_ila_data $ila]
+    set base [file normalize "C:/Users/wottle/Documents/Development/LisaFPGA/ila_${tag}"]
+    write_hw_ila_data -csv_file ${base}.csv -force $d
+    # decode: find the probe's column, then turn each stored sample into its character
+    set f [open ${base}.csv r]; set lines [split [read $f] "\n"]; close $f
+    set hdr [split [lindex $lines 0] ","]
+    set col -1
+    for {set i 0} {$i < [llength $hdr]} {incr i} {
+        set pn [regsub {\[.*} [get_property NAME $p] {}]
+        if {[string first $pn [lindex $hdr $i]] >= 0} { set col $i; break }
+    }
+    if {$col < 0} { error "Log probe column not found in ${base}.csv" }
+    set out ""; set bol 1; set n 0
+    foreach ln [lrange $lines 2 end] {
+        set v [lindex [split $ln ","] $col]
+        if {$v eq ""} continue
+        scan $v %x w
+        if {!(($w >> 18) & 1)} continue
+        set ch [expr {$w & 0xFF}]
+        if {$bol} { append out [format "%4d| " [expr {($w >> 8) & 0x3FF}]]; set bol 0 }
+        if {$ch == 10} { append out "\n"; set bol 1 } elseif {$ch >= 32 && $ch < 127} { append out [format %c $ch] }
+        incr n
+    }
+    set f [open ${base}.txt w]; puts -nonewline $f $out; close $f
+    puts "$n characters -> ${base}.txt   (the number before | is a ~ms timestamp that wraps every ~1 s)"
+}
+puts "       Firmware log: usb_arm_log -> usb_run -> (Lisa on, plug in, type) -> usb_fetch_log <tag>"
+
+# ---- capture 2b: what comes right AFTER a device reply ---------------------------------------
+# Same trigger as usb_arm_device, but the whole 68 us window follows it. When two devices are polled back to
+# back (a Lenovo keyboard always first, 2026-12-22), usb_arm_device only ever catches the first; this one also
+# holds the transaction after it. Decode with decode_usb_csv.awk.
+proc usb_arm_device_after {{port 1}} {
+    usb_arm_device $port
+    set_property CONTROL.TRIGGER_POSITION 0 [_uila]
+}
+
+# ---- capture 4: the line just BEFORE a firmware log byte -------------------------------------
+# DEBUG_USB_ILA soft-CPU builds carry the firmware log on usb_dbg_port0 = {strobe, us[19:10], byte}. This
+# triggers on one log character (e.g. 0x38 = '8', as in "poll failed, status 8") with the whole window BEFORE
+# it, so it shows the bus during the transaction that produced the message. Raw lines are on port $port.
+proc usb_arm_logbyte {{port 0} {byte 0x38}} {
+    set ila [_uila]
+    _ureset
+    set b [format %08b $byte]
+    set_property TRIGGER_COMPARE_VALUE "eq19'b1XXXXXXXXXX$b" [_ulogprobe]
+    set_property CONTROL.TRIGGER_POSITION 4095 $ila
+    puts "Armed: trigger on log byte [format 0x%02X $byte], window before it; lines on port $port."
+}
+
+# ---- capture 4b: as capture 4, but skipping idle -----------------------------------------------
+# Stores only samples with D+ low (K or SE0), so the window reaches back (one comparator per ILA port, so no OR with oe)
+# over idle time (a babble wait is ~670 us of idle). Timing of the stored samples is lost, so NRZI decoding
+# does not work: read it as runs. Full-speed polarity (J = D+ high).
+proc usb_arm_logbyte_q {{port 0} {byte 0x38}} {
+    usb_arm_logbyte $port $byte
+    set ila [_uila]
+    set_property CONTROL.CAPTURE_MODE BASIC $ila
+    set_property CONTROL.CAPTURE_CONDITION AND $ila
+    set_property CAPTURE_COMPARE_VALUE eq1'b0 [_up usb_dp_in_port${port}]
+    puts "Storing only samples with D+ low (K or SE0, either side driving)."
+}
+
+# ---- capture 4c: as 4b, but the log strobe is also stored ------------------------------------------
+# 4b never triggered: with storage qualification the trigger is only evaluated on STORED samples, and the
+# log strobe (D+ high, idle) was never stored. ORing in "log strobe set" (a different ILA port, so its own
+# comparator) stores the strobe sample too. The window then reaches back over the ~670 us babble wait.
+proc usb_arm_logbyte_q2 {{port 0} {byte 0x38}} {
+    usb_arm_logbyte $port $byte
+    set ila [_uila]
+    set_property CONTROL.CAPTURE_MODE BASIC $ila
+    set_property CONTROL.CAPTURE_CONDITION OR $ila
+    set_property CAPTURE_COMPARE_VALUE eq1'b0 [_up usb_dp_in_port${port}]
+    set_property CAPTURE_COMPARE_VALUE "eq19'b1XXXXXXXXXXXXXXXXXX" [_ulogprobe]
+    puts "Storing samples with D+ low on port $port, plus every log strobe."
+}

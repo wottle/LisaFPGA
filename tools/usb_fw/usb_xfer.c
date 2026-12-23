@@ -8,7 +8,6 @@
 #define PID_DATA0 0xC3
 #define PID_DATA1 0x4B
 
-#define CTRL_TIMEOUT_US 500000u   // a control transfer that keeps NAKing for this long has failed
 #define MAX_ERRORS      3         // TIMEOUT / CRC / PID errors tolerated per stage
 
 uint32_t sie_xfer(const usb_dev_t *d, uint8_t pid, uint8_t ep, int data1, const uint8_t *out, int len) {

@@ -197,3 +197,11 @@ no new clocks or BUFGs; 60 MHz is undemanding for PicoRV32 on a -2 part.
 - Whether two keyboards at once should merge their key sets (first version: the most recent report wins).
 - LisaFPGA has no LICENSE file in the repo root; PicoRV32 (ISC) and our own code are permissive either way,
   and the m1nl core (Apache-2.0) stays only in the fallback path.
+
+## Field fixes, 2026-12-23
+
+- **Pin drive:** the four USB data pins are `DRIVE 4` (XDC). At the default 12 mA, with no series resistors on the
+  board, a USB switch (VIA 2109:2815) plugged straight in ignored every SETUP (cold starts: 12 mA 0/3, 4 mA 5/5).
+- **Short EOPs:** some hubs repeat a low-speed reply with a ~200 ns full-speed EOP. `usb_sie` ends a packet after 6
+  samples (100 ns) of SE0 instead of waiting for a low-speed sample point.
+- **Ganged hubs** get SET_PORT_POWER on every port, as USB 2.0 11.11 requires.

@@ -13,6 +13,7 @@ usb_dev_t devs[MAX_DEVS];
 enum { EP_KBD = 1, EP_MOUSE, EP_HUB };
 typedef struct {
     uint8_t  used, dev, ep, kind, toggle, interval_ms;
+    uint8_t  last_err;       // last failing result logged (0 = healthy), so a run of errors logs once
     uint32_t last_us;
     uint8_t  report[8];      // keyboards: last accepted boot report
 } ep_t;
@@ -105,7 +106,14 @@ static int req(const usb_dev_t *d, uint8_t type, uint8_t request, uint16_t value
                uint8_t *data, int len) {
     uint8_t s[8] = { type, request, value & 0xFF, value >> 8, index & 0xFF, index >> 8, len & 0xFF, len >> 8 };
     int n = len;
+    uint32_t t0 = now_us();
     int r = usb_control(d, s, data, &n);
+    uint32_t ms = (now_us() - t0) / 1000u;
+    if ((r < 0 && d->addr) || ms > 50) {             // failed (first requests at address 0 retry quietly) or slow
+        log_str("[a"); log_dec(d->addr); log_str("] req "); log_hex(type, 2); log_hex(request, 2);
+        log_str(" "); log_hex(value, 4); log_str(" "); log_hex(index, 4);
+        log_str(" st "); log_dec(r < 0 ? -r : 0); log_str(" "); log_dec(ms); log_str("ms\n");
+    }
     return r < 0 ? r : n;
 }
 
@@ -169,9 +177,23 @@ static int enumerate(int port, int parent, int hub_port, int ls, int pre) {
     usb_dev_t *d = &devs[idx];
     memset(d, 0, sizeof *d);
     d->port = port; d->ls = ls; d->pre = pre; d->parent = parent; d->hub_port = hub_port;
-    d->addr = 0; d->mps0 = 8;
+    d->addr = 0;
 
-    if ((r = get_descriptor(d, 1, 0, buf, 8)) < 8) goto fail;
+    // First request as Windows and Linux make it: 64 bytes of the device descriptor, taking whatever the
+    // first packet holds (mps0 is assumed 64 until known, so any first packet is a "short" one that ends the
+    // data stage; it always holds at least 8 bytes). A hub chip can ignore the first few requests after a reset
+    // (VIA 2109:2815 from a cold start: 3 ignored, answered after 70 ms), so retry for about 0.8 s.
+    int attempt;
+    for (attempt = 0; ; attempt++) {
+        d->mps0 = 64;
+        r = get_descriptor(d, 1, 0, buf, 64);
+        if (r >= 8) break;
+        if (attempt == 8) goto fail;
+        delay_ms(10u << (attempt < 4 ? attempt : 4));                    // 10, 20, 40, 80, then 160 ms
+    }
+    if (attempt) {
+        log_str("[p"); log_dec(port); log_str("] answered after "); log_dec(attempt + 1); log_str(" tries\n");
+    }
     d->mps0 = buf[7];
     if (d->mps0 != 8 && d->mps0 != 16 && d->mps0 != 32 && d->mps0 != 64) d->mps0 = 8;
     if ((r = req(d, 0x00, 5, addr, 0, 0, 0)) < 0) goto fail;               // SET_ADDRESS
@@ -232,7 +254,9 @@ static int enumerate(int port, int parent, int hub_port, int ls, int pre) {
     return idx;
 
 fail:
-    log_str("[p"); log_dec(port); log_str("] enumeration failed, status "); log_dec(-r); log_str("\n");
+    log_str("[p"); log_dec(port);
+    if (parent) { log_str(" hub"); log_dec(devs[parent - 1].addr); log_str("."); log_dec(hub_port); }
+    log_str("] enumeration failed, status "); log_dec(-r); log_str("\n");
     if (d->used) dev_remove(idx);
     d->used = 0;
     return -1;
@@ -259,9 +283,10 @@ static void hub_init(int idx, int ep, int interval) {
     // power switch closes, and the board's USB VBUS is the main 5V rail with no current limiting: the
     // aluminium Apple keyboard browned the board out on a weak supply. So power the built-in device (on an
     // Apple keyboard, the keyboard itself) alone first, then each external socket alone, waiting each
-    // port's power-good time in between. A ganged hub switches everything at once, so one request does it.
+    // port's power-good time in between. A ganged hub switches everything at once, so no stagger,
+    // but every port still needs its own request to leave the Powered-off state (USB 2.0, 11.11).
     if (ganged) {
-        req(h, 0x23, 3, HUB_PORT_POWER, 1, 0, 0);
+        for (int p = 1; p <= h->hub_ports; p++) req(h, 0x23, 3, HUB_PORT_POWER, p, 0, 0);
         delay_ms(pwr_ms);
     } else {
         for (int pass = 0; pass < 2; pass++)
@@ -287,27 +312,39 @@ static int hub_port_status(usb_dev_t *h, int p, uint16_t *status, uint16_t *chan
 static void hub_port_changed(int idx, int p) {
     usb_dev_t *h = &devs[idx];
     uint16_t st, ch;
-    if (hub_port_status(h, p, &st, &ch) < 0) return;
+    if (hub_port_status(h, p, &st, &ch) < 0) { log_dev(h); log_str("port "); log_dec(p); log_str(" status read failed\n"); return; }
+    log_dev(h); log_str("port "); log_dec(p); log_str(" status "); log_hex(st, 4);
+    log_str(" change "); log_hex(ch, 4); log_str("\n");
     for (int b = 0; b < 5; b++)                                             // acknowledge every change bit
         if (ch & (1 << b)) req(h, 0x23, 1, C_PORT_CONNECTION + b, p, 0, 0);
-    if (!(ch & 1)) return;
+    // Act on a connection change, and also on the hub DISABLING a port that still has a device on it (port
+    // enable change, connected but not enabled): hubs do that on babble, and the device then stays dead
+    // until replugged unless the port is reset. Seen on 2026-12-22 with an Apple keyboard behind a 7-port hub.
+    int disabled = (ch & 2) && (st & 1) && !(st & 2);
+    if (!(ch & 1) && !disabled) return;
 
     for (int i = 0; i < MAX_DEVS; i++)                                      // whatever was there is gone
         if (devs[i].used && devs[i].parent == idx + 1 && devs[i].hub_port == p) dev_remove(i);
     if (!(st & 1)) return;
 
     delay_ms(100);                                                          // attach debounce
-    req(h, 0x23, 3, HUB_PORT_RESET, p, 0, 0);
-    uint32_t t0 = now_us();
-    do {
-        delay_ms(10);
-        if (hub_port_status(h, p, &st, &ch) < 0) return;
-    } while (!(ch & 0x10) && now_us() - t0 < 500000u);                      // wait for C_PORT_RESET
-    req(h, 0x23, 1, C_PORT_CONNECTION + 4, p, 0, 0);
-    if (!(st & 2)) { log_dev(h); log_str("port "); log_dec(p); log_str(" did not enable\n"); return; }
-    delay_ms(10);                                                           // reset recovery
-    int ls = (st >> 9) & 1;
-    enumerate(h->port, idx + 1, p, ls, ls);
+    // A device behind a hub that fails to enumerate gets the port reset and another go, up to three in all
+    // (root ports retry every 2 s on their own; hub ports used to give up until the device was replugged).
+    for (int tries = 0; tries < 3; tries++) {
+        if (tries) { log_dev(h); log_str("port "); log_dec(p); log_str(" retry\n"); delay_ms(100); }
+        req(h, 0x23, 3, HUB_PORT_RESET, p, 0, 0);
+        uint32_t t0 = now_us();
+        do {
+            delay_ms(10);
+            if (hub_port_status(h, p, &st, &ch) < 0) return;
+        } while (!(ch & 0x10) && now_us() - t0 < 500000u);                  // wait for C_PORT_RESET
+        req(h, 0x23, 1, C_PORT_CONNECTION + 4, p, 0, 0);
+        if (!(st & 1)) return;                                              // unplugged meanwhile
+        if (!(st & 2)) { log_dev(h); log_str("port "); log_dec(p); log_str(" did not enable\n"); continue; }
+        delay_ms(10);                                                       // reset recovery
+        int ls = (st >> 9) & 1;
+        if (enumerate(h->port, idx + 1, p, ls, ls) >= 0) return;
+    }
 }
 
 // ===================================================================================================
@@ -320,6 +357,16 @@ static void poll_ep(int i) {
     int st = r & 15, n = (r >> 8) & 0x7F;
     uint8_t rx[8] = {0};
 
+    // Log a change between healthy (DATA / NAK) and failing, once each way, so a device that stops
+    // answering behind a hub shows up in the log without flooding it.
+    int bad = st != R_DATA && st != R_NAK;
+    if (bad && e->last_err != st) {
+        log_dev(d); log_str("EP"); log_dec(e->ep); log_str(" poll failed, status "); log_dec(st); log_str("\n");
+        e->last_err = st;
+    } else if (!bad && e->last_err) {
+        log_dev(d); log_str("EP"); log_dec(e->ep); log_str(" answering again\n");
+        e->last_err = 0;
+    }
     if (st == R_STALL) {                                                    // CLEAR_FEATURE(ENDPOINT_HALT)
         req(d, 0x02, 1, 0, 0x80 | e->ep, 0, 0);
         e->toggle = 0;
@@ -335,11 +382,17 @@ static void poll_ep(int i) {
         // Boot reports are exactly 8 bytes. Shorter ones are other collections sharing the endpoint
         // (the Keychron's consumer/system keys); ErrorRollOver (0x01 in every slot) is not a key state.
         if (n != 8 || rx[2] == 0x01) return;
+        log_str("k"); log_dec(d->addr); log_str(" "); log_hex(rx[0], 2); log_str(" "); log_hex(rx[2], 2); log_str("\n");
         memcpy(e->report, rx, 8);
         kbd_update();
         break;
     case EP_MOUSE:
-        if (n >= 3) mouse_out(rx[0], rx[1], rx[2]);
+        if (n >= 3) {
+            // logged too: in a DEBUG_USB_ILA build, wiggling a mouse is how a log capture gets filled
+            log_str("m"); log_dec(d->addr); log_str(" "); log_hex(rx[0], 2); log_str(" "); log_hex(rx[1], 2);
+            log_str(" "); log_hex(rx[2], 2); log_str("\n");
+            mouse_out(rx[0], rx[1], rx[2]);
+        }
         break;
     case EP_HUB:
         for (int p = 1; p <= d->hub_ports && p < 8; p++)

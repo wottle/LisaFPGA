@@ -29,5 +29,9 @@ void sie_read(int port, uint8_t *buf, int n);
 // out: bytes received. Returns 0, or a negative R_* code.
 int usb_control(const usb_dev_t *d, const uint8_t setup[8], uint8_t *data, int *len);
 
+// How long a control transfer may keep NAKing before it fails. This blocks the other port, so keep it short;
+// the slowest device seen (hub 2109:2815) takes 150 ms per command.
+#define CTRL_TIMEOUT_US 500000u
+
 void usb_host_init(void);
 void usb_host_poll(void);
