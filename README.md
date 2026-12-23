@@ -32,7 +32,7 @@ Here are some links to different parts of this document depending on what you wa
 - [I need to update my board's firmware.](#programmingupdating-the-firmware)
 - [I want to buy a board or fabricate my own PCBs.](#buying-or-building-a-board)
 - [I want to learn how to build the LisaFPGA code from source.](#building-the-code-yourself)
-- [I need troubleshooting help.](https://github.com/alexthecat123/LisaFPGA/FAQ.md)
+- [I need troubleshooting help.](https://github.com/alexthecat123/LisaFPGA/blob/main/FAQ.md)
 
 # Table of Contents
 - [About This Fork (Lisa Mini)](#about-this-fork-lisa-mini)
@@ -457,6 +457,8 @@ Feel free to email me at [alexelectronicsguy@gmail.com](mailto:alexelectronicsgu
 8/19/2026 - Fixed program_board.sh USB enumeration to work on latest macOS version (Tahoe). Also hopefully fixed a bug where cmake can't find the build directory when building openFPGALoader from source by just creating the directory manually; it seems that cmake automatically makes the directory under some Linux distros but not others.
 
 8/22/2026 - LisaFPGA core v1.6 - Fixed a bug where the Lite Adapter PWM signal (for Sony drives) would be incorrectly sent to the lower Twiggy drive in place of its MT1 signal. Now we switch between sending PWM and sending MT1 depending on which I/O ROM is selected.
+
+12/3/2026 - Updated the ```program_board.sh``` script to work with the new version of the ESProFile firmware that auto-picks the proper PinDefs file to include instead of requiring the script to manually patch it.
 
 # Appendix - Jumpers, Switches, Buttons, and LEDs
 There are quite a lot of switches, jumpers, buttons, and LEDs on the LisaFPGA board. Here's a table explaining what each one does, along with longer explanations whenever necessary.

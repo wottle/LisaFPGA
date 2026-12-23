@@ -25,8 +25,7 @@ ESPROFILE_REPO="https://github.com/wottle/ESProFile.git"
 ESFLOPPY_REPO="https://github.com/wottle/ESFloppy.git"
 
 # Clone repo $2 into $1, or bring an existing clone up to date. A clone of a different repository (an earlier run of
-# this script cloned Alex's) is repointed at $2 and reset to its main branch; that drops only local edits, such as
-# the pin-definition patch below, which is applied again afterwards.
+# this script cloned Alex's) is repointed at $2 and reset to its main branch; that drops only local edits.
 get_firmware_repo() {
     local dir="$1" url="$2" name
     name="$(basename "$dir")"
@@ -648,43 +647,11 @@ find_esp_ports
 step "Get ESProFile Firmware"
 
 ESPROFILE_DIR="$SCRIPT_DIR/ESProFile"
-get_firmware_repo "$ESPROFILE_DIR" "$ESPROFILE_REPO"
-
-# Edit ESProFile.ino: ensure LisaFPGA pin defs are active, not standalone ones.
-ESPROFILE_INO="$ESPROFILE_DIR/sw/ESProFile/ESProFile.ino"
-[[ -f "$ESPROFILE_INO" ]] || die "ESProFile.ino not found at $ESPROFILE_INO"
-
-patch_includes() {
-    local ino="$1"
-    local content
-    content=$(< "$ino")
-
-    # Comment out standalone #include "PinDefs_ESProFile.h"
-    content=$(echo "$content" | sed \
-        's|^\(#include "PinDefs_ESProFile\.h"\)|//\1|')
-    # Uncomment #include "PinDefs_LisaFPGA.h" (handles both // and /* forms)
-    content=$(echo "$content" | sed \
-        's|^//\s*\(#include "PinDefs_LisaFPGA\.h"\)|\1|')
-    # Handle block-comment form: /* #include... */
-    content=$(echo "$content" | sed \
-        's|/\*\s*\(#include "PinDefs_LisaFPGA\.h"\)\s*\*/|\1|')
-
-    echo "$content" > "$ino"
-}
-
-info "Patching ESProFile.ino for LisaFPGA pindefs..."
-patch_includes "$ESPROFILE_INO"
-
-# Verify
-if grep -q '^#include "PinDefs_LisaFPGA.h"' "$ESPROFILE_INO" && \
-   ! grep -q '^#include "PinDefs_ESProFile.h"' "$ESPROFILE_INO"; then
-    ok "Patch succeeded!"
-else
-    warn "Could not auto-patch ESProFile.ino! Edit $ESPROFILE_INO and do the following:"
-    warn "  Uncomment: #include \"PinDefs_LisaFPGA.h\""
-    warn "  Comment out: #include \"PinDefs_ESProFile.h\""
-    grep -n "PinDefs" "$ESPROFILE_INO" | head -10 || true
+# Older versions of this script patched the PinDefs includes in ESProFile.ino; discard that so it doesn't block the pull.
+if [[ -d "$ESPROFILE_DIR/.git" ]]; then
+    git -C "$ESPROFILE_DIR" checkout -- sw/ESProFile/ESProFile.ino
 fi
+get_firmware_repo "$ESPROFILE_DIR" "$ESPROFILE_REPO"
 
 step "Compile/Upload ESProFile Firmware"
 info "Compiling ESProFile for ESP32-S3..."
