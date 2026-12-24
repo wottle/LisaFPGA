@@ -26,6 +26,8 @@ Before running the script:
 
 The script flashes whatever bitstream is in your checkout, so running it from this fork installs the fork's version. The ESProFile and ESFloppy ESP32 firmware comes from this fork's own copies, [wottle/ESProFile](https://github.com/wottle/ESProFile) and [wottle/ESFloppy](https://github.com/wottle/ESFloppy): Alex's firmware plus the LisaNet pieces (an SD card server for the WiFi board, ESFloppy's floppy remote, its copy of the on-screen menu on the OLED and a guard against a dead OLED), which behave like Alex's when there is no WiFi board. See [Programming/Updating the Firmware](#programmingupdating-the-firmware) for details.
 
+**Update your ESProFile firmware (December 23, 2026):** if you installed this fork before this date, run `git pull` and then `./program_board.sh` again. The older ESProFile firmware works normally with this fork's build, but if you load one of Alex's own builds, the Lisa can't use its hard disk and stops with boot error 82. The disk images on your SD card are not touched. See [wottle/ESProFile](https://github.com/wottle/ESProFile) for details.
+
 # Start Here
 Here are some links to different parts of this document depending on what you want to do:
 - [I bought a board and want to learn how to use it.](#using-it)
