@@ -160,7 +160,9 @@ module top(
     assign ESFLOPPY_COMM_BUS[1] = OK_ESFLOPPY;
     assign ESFLOPPY_COMM_BUS[2] = RIGHT_ESFLOPPY;
     // Set the rest of the comm bus to a defined state
-    assign ESFLOPPY_COMM_BUS[5:3] = 3'b000;
+    // (bit 5 is only pulled low, in the XDC: the LisaNet build of the ESFloppy firmware, wottle/ESFloppy, can drive it)
+    assign ESFLOPPY_COMM_BUS[4:3] = 2'b00;
+    assign ESFLOPPY_COMM_BUS[5] = 1'bz;
 
     logic _SL0;
     logic _SH0;
@@ -285,6 +287,28 @@ module top(
         .C5M(C5M_ungated),
         .usbclk(usbclk)
     );
+
+    // The USB host runs on its own 60MHz clock (5 samples per bit at full speed, 40 at low speed). Full-speed USB needs it within
+    // 0.05%, which clock_divider's shared VCO can't do, so it gets a PLL to itself: 125MHz x 12 / 25 = exactly 60MHz
+    // The 12MHz usbclk above still clocks the Lisa side of the keyboard and mouse, whose timing is counted in 12MHz cycles
+    logic usb_pll_fb;
+    logic usbclk_host_unbuffered;
+    logic usbclk_host;
+    PLLE2_BASE #(
+        .CLKIN1_PERIOD(8.000),
+        .DIVCLK_DIVIDE(1),
+        .CLKFBOUT_MULT(12), // 1500MHz VCO
+        .CLKOUT0_DIVIDE(25)
+    ) usb_host_pll (
+        .CLKIN1(sysclk_ibuf),
+        .CLKFBIN(usb_pll_fb),
+        .CLKFBOUT(usb_pll_fb),
+        .CLKOUT0(usbclk_host_unbuffered),
+        .CLKOUT1(), .CLKOUT2(), .CLKOUT3(), .CLKOUT4(), .CLKOUT5(), .LOCKED(),
+        .PWRDWN(1'b0),
+        .RST(1'b0)
+    );
+    BUFG usbclk_host_buf (.I(usbclk_host_unbuffered), .O(usbclk_host));
 
     // The DOTCK is a little bit different because we need to be able to select between multiple frequencies for it
     // So we generate all of the possible DOTCK frequencies with a separate MMCM, and then use clock muxing to pick which one we want
@@ -810,176 +834,105 @@ module top(
     logic [6:0] M_USB;
 
     // Now it's time to do our USB peripherals
-    // Previously, the first USB port was for the mouse and the second for the keyboard
-    // But now they're flexible and you can plug either device into either port
-    // So we basically instantiate two USB HID host controllers, one for each port
-    // And then read their type codes to figure out which is which
-    // Then we route the mouse data from whichever port has the mouse, and the keyboard data from whichever port has the keyboard
+    // Either port takes a keyboard, a mouse, or a USB hub (including a keyboard with a hub built in) with both behind it
+    // A small soft CPU (PicoRV32) runs the USB host firmware for both ports; see docs/usb_softcpu_host_design.md
+    // It merges every keyboard into one stream of reports and every mouse into another, whichever port or hub they're on
 
     // Before we do anything else related to USB though, we need to mess with our reset signal a bit
-    // The regular reset signal is generated in the DOTCK domain, but we need it in the usbclk domain
-    // So we'll create a synchronized version of it here
+    // The regular reset signal is generated in the DOTCK domain, but we need it in the usbclk and usbclk_host domains
+    // So we'll create synchronized versions of it here
+    // Note that this holds USB in reset whenever the Lisa is switched off
     (* ASYNC_REG = "TRUE" *) logic usbrst_int, usbrst;
     always_ff @(posedge usbclk) begin
         usbrst_int <= _RESET;
         usbrst <= usbrst_int;
     end
+    (* ASYNC_REG = "TRUE" *) logic usb_host_rst_n_int, usb_host_rst_n;
+    always_ff @(posedge usbclk_host) begin
+        usb_host_rst_n_int <= _RESET;
+        usb_host_rst_n <= usb_host_rst_n_int;
+    end
 
-    // We also need IOBUFs for the USB data lines since they're bidirectional
-    // First for the USB D+ line
-    logic usb_dp_in_port0;
-    logic usb_dp_out_port0;
-    logic usb_dm_in_port0;
-    logic usb_dm_out_port0;
-    logic usb_oe_port0;
-    IOBUF USB_PORT0_DP_BUF (
-        // Send anything coming over the port to usb_dp_in
-        .O(usb_dp_in_port0),
-        // The bidirectional line is MOUSE_DP (the first USB port was previously hard-wired to be for the mouse)
-        .IO(MOUSE_DP),
-        // Drive the line with usb_dp_out
-        .I(usb_dp_out_port0),
-        // But only drive it when usb_oe is asserted (high)
-        .T(~usb_oe_port0)
-    );
+    // We also need IOBUFs for the USB data lines since they're bidirectional; we only drive them when usb_dp_t/usb_dm_t are low
+    // Bit 0 is the first USB port (previously hard-wired to be for the mouse) and bit 1 is the second one (previously the keyboard)
+    logic [1:0] usb_dp_in, usb_dp_out, usb_dm_in, usb_dm_out, usb_dp_t, usb_dm_t;
+    IOBUF USB_PORT0_DP_BUF (.O(usb_dp_in[0]), .IO(MOUSE_DP), .I(usb_dp_out[0]), .T(usb_dp_t[0]));
+    IOBUF USB_PORT0_DN_BUF (.O(usb_dm_in[0]), .IO(MOUSE_DN), .I(usb_dm_out[0]), .T(usb_dm_t[0]));
+    IOBUF USB_PORT1_DP_BUF (.O(usb_dp_in[1]), .IO(KBD_DP),   .I(usb_dp_out[1]), .T(usb_dp_t[1]));
+    IOBUF USB_PORT1_DN_BUF (.O(usb_dm_in[1]), .IO(KBD_DN),   .I(usb_dm_out[1]), .T(usb_dm_t[1]));
 
-    // Same for the USB D- line
-    IOBUF USB_PORT0_DN_BUF (
-        .O(usb_dm_in_port0),
-        .IO(MOUSE_DN), // The first USB port was previously hard-wired to be for the mouse, the name is a bit of a misnomer now
-        .I(usb_dm_out_port0),
-        .T(~usb_oe_port0)
-    );
-
-    logic [1:0] usb_typ_port0;
-    logic usb_report_port0;
-    logic [7:0] usb_mouse_btn_port0;
-    logic signed [7:0] usb_mouse_dx_port0;
-    logic signed [7:0] usb_mouse_dy_port0;
-    logic [7:0] usb_key_modifiers_port0;
-    logic [7:0] usb_key1_port0;
-    // Instantiate the USB HID host module for the first USB port (port 0, previously hard-coded to be for the mouse)
+    logic usb_kbd_report, usb_mouse_report;     // Pulses for each new report
+    logic [55:0] usb_kbd_data;                  // {modifiers, 6 keycodes}
+    logic [18:0] usb_mouse_data;                // {3 buttons, dx, dy}
     `ifndef SIMULATION
-        usb_hid_host usb_port0 (
-            .usbclk(usbclk), // 12MHz clock
-            .usbrst_n(usbrst), // Active-low reset
-            .usb_dm(usb_dm_out_port0), // USB I/O
-            .usb_dp(usb_dp_out_port0),
-            .usb_dp_in(usb_dp_in_port0),
-            .usb_dm_in(usb_dm_in_port0),
-            .usb_oe(usb_oe_port0),
-            .typ(usb_typ_port0), // Type 2 = mouse, type 1 = keyboard
-            .report(usb_report_port0), // Pulses when we get a report from the device
-            .mouse_btn(usb_mouse_btn_port0), // Mouse button states
-            .mouse_dx(usb_mouse_dx_port0), // Mouse x and y movement
-            .mouse_dy(usb_mouse_dy_port0),
-            .key_modifiers(usb_key_modifiers_port0), // Keyboard key modifier bits
-            .key1(usb_key1_port0) // Up to 4 simultaneous keycodes
+        // The firmware image is built from tools/usb_fw
+        usb_softcpu #(.FIRMWARE("usb_host_fw.mem"), .CLK_MHZ(60)) usb_host (
+            .clk(usbclk_host),
+            .reset(~usb_host_rst_n), // Active-high reset
+            .usb_dp_i(usb_dp_in),
+            .usb_dm_i(usb_dm_in),
+            .usb_dp_o(usb_dp_out),
+            .usb_dm_o(usb_dm_out),
+            .usb_dp_t(usb_dp_t),
+            .usb_dm_t(usb_dm_t),
+            .usb_oe(),
+            .kbd_report(usb_kbd_report),
+            .kbd_data(usb_kbd_data),
+            .mouse_report(usb_mouse_report),
+            .mouse_data(usb_mouse_data),
+            .dbg_word(), // Debug outputs, unused here
+            .con_word()
         );
     `endif
 
-    // Now repeat all that for the second USB port (port 1), previously hard-coded to be for the keyboard but now can be for anything
-    // We also need IOBUFs for the USB data lines since they're bidirectional
-    // First for the USB D+ line
-    logic usb_dp_in_port1;
-    logic usb_dp_out_port1;
-    logic usb_dm_in_port1;
-    logic usb_dm_out_port1;
-    logic usb_oe_port1;
-    IOBUF USB_PORT1_DP_BUF (
-        // Send anything coming over the port to usb_dp_in
-        .O(usb_dp_in_port1),
-        // The bidirectional line is KBD_DP (the second USB port was previously hard-wired to be for the keyboard)
-        .IO(KBD_DP),
-        // Drive the line with usb_dp_out
-        .I(usb_dp_out_port1),
-        // But only drive it when usb_oe is asserted (high)
-        .T(~usb_oe_port1)
-    );
-
-    // Same for the USB D- line
-    IOBUF USB_PORT1_DN_BUF (
-        .O(usb_dm_in_port1),
-        .IO(KBD_DN), // The second USB port was previously hard-wired to be for the keyboard
-        .I(usb_dm_out_port1),
-        .T(~usb_oe_port1)
-    );
-
-    logic [1:0] usb_typ_port1;
-    logic usb_report_port1;
-    logic [7:0] usb_mouse_btn_port1;
-    logic signed [7:0] usb_mouse_dx_port1;
-    logic signed [7:0] usb_mouse_dy_port1;
-    logic [7:0] usb_key_modifiers_port1;
-    logic [7:0] usb_key1_port1;
-    // Instantiate the USB HID host module for the second USB port (port 1, previously hard-coded to be for the keyboard)
-    `ifndef SIMULATION
-        usb_hid_host usb_port1 (
-            .usbclk(usbclk), // 12MHz clock
-            .usbrst_n(usbrst), // Active-low reset
-            .usb_dm(usb_dm_out_port1), // USB I/O
-            .usb_dp(usb_dp_out_port1),
-            .usb_dp_in(usb_dp_in_port1),
-            .usb_dm_in(usb_dm_in_port1),
-            .usb_oe(usb_oe_port1),
-            .typ(usb_typ_port1), // Type 2 = mouse, type 1 = keyboard
-            .report(usb_report_port1), // Pulses when we get a report from the device
-            .mouse_btn(usb_mouse_btn_port1), // Mouse button states
-            .mouse_dx(usb_mouse_dx_port1), // Mouse x and y movement
-            .mouse_dy(usb_mouse_dy_port1),
-            .key_modifiers(usb_key_modifiers_port1), // Keyboard key modifier bits
-            .key1(usb_key1_port1) // Up to 4 simultaneous keycodes
-        );
-    `endif
-
-    // Now we just need to look at the type codes from each port and route the data accordingly
-    logic signed [7:0] mouse_dx_selected;
-    logic signed [7:0] mouse_dy_selected;
-    logic [7:0] mouse_btn_selected;
-    logic mouse_report_selected;
-    logic [7:0] key_modifiers_selected;
-    logic [7:0] key1_selected;
-    logic key_report_selected;
-
-    always_comb begin
-        if (usb_typ_port0 == 2'd1) begin
-            // If the port0 type is 1, then it's a keyboard, so route it to the keyboard module
-            key_modifiers_selected = usb_key_modifiers_port0;
-            key1_selected = usb_key1_port0;
-            key_report_selected = usb_report_port0;
-        end else if (usb_typ_port1 == 2'd1) begin
-            // Otherwise, if port1 is a keyboard, then route that to the keyboard module
-            // Notice that if both ports are keyboards, port0 takes priority
-            key_modifiers_selected = usb_key_modifiers_port1;
-            key1_selected = usb_key1_port1;
-            key_report_selected = usb_report_port1;
+    // Now move the reports from the 60MHz host domain to the 12MHz domain of the Lisa side
+    // Each report is held in *_hold when it arrives, and copied to *_xfer when the handshake is free, so the data stays stable while it crosses
+    // Reports arrive milliseconds apart and a handshake takes about a microsecond, so nothing gets lost
+    logic [55:0] kbd_hold, kbd_xfer, kbd_data_12;
+    logic [18:0] mouse_hold, mouse_xfer, mouse_data_12;
+    logic kbd_pend, kbd_send, kbd_rcv, kbd_report_12;
+    logic mouse_pend, mouse_send, mouse_rcv, mouse_report_12;
+    always_ff @(posedge usbclk_host) begin
+        if (!usb_host_rst_n) begin
+            kbd_hold <= '0;
+            kbd_pend <= 1'b0;
+            kbd_send <= 1'b0;
+            mouse_hold <= '0;
+            mouse_pend <= 1'b0;
+            mouse_send <= 1'b0;
         end else begin
-            // If neither port is a keyboard, just send zeros to the keyboard module
-            key_modifiers_selected = 8'b0;
-            key1_selected = 8'b0;
-            key_report_selected = 1'b0;
-        end
-        if (usb_typ_port0 == 2'd2) begin
-            // If the port0 type is 2, then it's a mouse, so route it to the mouse module
-            mouse_dx_selected = usb_mouse_dx_port0;
-            mouse_dy_selected = usb_mouse_dy_port0;
-            mouse_btn_selected = usb_mouse_btn_port0;
-            mouse_report_selected = usb_report_port0;
-        end else if (usb_typ_port1 == 2'd2) begin
-            // Otherwise, if port1 is a mouse, then route that to the mouse module
-            // Once again, if both ports are the same peripheral, then port0 takes priority
-            mouse_dx_selected = usb_mouse_dx_port1;
-            mouse_dy_selected = usb_mouse_dy_port1;
-            mouse_btn_selected = usb_mouse_btn_port1;
-            mouse_report_selected = usb_report_port1;
-        end else begin
-            // If neither port is a mouse, just send zeros to the mouse module
-            mouse_dx_selected = 8'sb0;
-            mouse_dy_selected = 8'sb0;
-            mouse_btn_selected = 1'b0;
-            mouse_report_selected = 1'b0;
+            if (usb_kbd_report) begin
+                kbd_hold <= usb_kbd_data;
+                kbd_pend <= 1'b1;
+            end else if (kbd_pend && !kbd_send && !kbd_rcv) begin
+                kbd_xfer <= kbd_hold;
+                kbd_send <= 1'b1;
+                kbd_pend <= 1'b0;
+            end
+            if (kbd_send && kbd_rcv) kbd_send <= 1'b0;
+
+            if (usb_mouse_report) begin
+                mouse_hold <= usb_mouse_data;
+                mouse_pend <= 1'b1;
+            end else if (mouse_pend && !mouse_send && !mouse_rcv) begin
+                mouse_xfer <= mouse_hold;
+                mouse_send <= 1'b1;
+                mouse_pend <= 1'b0;
+            end
+            if (mouse_send && mouse_rcv) mouse_send <= 1'b0;
         end
     end
+
+    `ifndef SIMULATION
+        xpm_cdc_handshake #(.DEST_EXT_HSK(0), .WIDTH(56)) kbd_cdc (
+            .src_clk(usbclk_host), .src_in(kbd_xfer), .src_send(kbd_send), .src_rcv(kbd_rcv),
+            .dest_clk(usbclk), .dest_out(kbd_data_12), .dest_req(kbd_report_12), .dest_ack(1'b0)
+        );
+        xpm_cdc_handshake #(.DEST_EXT_HSK(0), .WIDTH(19)) mouse_cdc (
+            .src_clk(usbclk_host), .src_in(mouse_xfer), .src_send(mouse_send), .src_rcv(mouse_rcv),
+            .dest_clk(usbclk), .dest_out(mouse_data_12), .dest_req(mouse_report_12), .dest_ack(1'b0)
+        );
+    `endif
 
     logic KBD_in_USB;
     logic KBD_out_USB;
@@ -988,19 +941,19 @@ module top(
         usb_mouse_interface usb_mouse_interface (
             .usbclk(usbclk),
             .usbrst(usbrst),
-            .mouse_dx_in(mouse_dx_selected),
-            .mouse_dy_in(mouse_dy_selected),
-            .mouse_btn_in(mouse_btn_selected),
-            .report(mouse_report_selected),
+            .mouse_dx_in(mouse_data_12[15:8]),
+            .mouse_dy_in(mouse_data_12[7:0]),
+            .mouse_btn_in({5'b0, mouse_data_12[18:16]}),
+            .report(mouse_report_12),
             .M(M_USB)
         );
         // And now the USB keyboard one
         usb_keyboard_interface usb_kbd_interface (
             .usbclk(usbclk),
             .usbrst(usbrst),
-            .key_modifiers_in(key_modifiers_selected),
-            .key1_in(key1_selected),
-            .report(key_report_selected),
+            .key_modifiers_in(kbd_data_12[55:48]),
+            .keys_in(kbd_data_12[47:0]),
+            .report(kbd_report_12),
             .KBD_in(KBD_out_USB),
             .KBD_out(KBD_in_USB)
         );
@@ -1116,7 +1069,9 @@ module top(
         .T(_CRES_out_ExtProFile)
     );
     // For now, just hard-code something to the "ESProFile comm bus"
-    assign ESPROFILE_COMM_BUS = 3'b101;
+    // Bit 0 is held low: the LisaNet build of the ESProFile firmware (wottle/ESProFile) reads it as a request to serve
+    // its SD card, and ignores the Lisa while it is high. The regular ESProFile firmware never reads these lines.
+    assign ESPROFILE_COMM_BUS = 3'b100;
     // And now we just have to mux all that, along with some unidirectional control signals
     // This depends on the state of the HDD_SRC switch
     always_comb begin

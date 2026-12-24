@@ -1,0 +1,18 @@
+# Vivado generated output
+LisaFPGA.cache/
+LisaFPGA.gen/
+LisaFPGA.hw/
+LisaFPGA.ip_user_files/
+LisaFPGA.srcs/utils_1/
+LisaFPGA.runs/.jobs/
+LisaFPGA.runs/synth_1/
+LisaFPGA.runs/impl_1/top*.dcp
+LisaFPGA.runs/impl_1/*.rpt
+LisaFPGA.runs/impl_1/*.rpx
+.Xil/
+*.jou
+*.log
+*.str
+
+# RISC-V toolchain for the USB firmware (see docs/usb_softcpu_host_design.md)
+/tools/toolchain/

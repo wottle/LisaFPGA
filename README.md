@@ -1,6 +1,16 @@
 # LisaFPGA
 The Apple Lisa computer implemented inside an FPGA!
 
+> **This is the `usb-only` branch:** Alex's LisaFPGA plus a new USB host, so USB hubs, Apple keyboards with a built-in hub, USB switches/KVMs and full-speed keyboards and mice work. Everything else is unchanged. To install it:
+>
+> ```
+> git clone -b usb-only https://github.com/wottle/LisaFPGA.git
+> cd LisaFPGA
+> ./program_board.sh
+> ```
+>
+> The other enhancements are on the [`main` branch](https://github.com/wottle/LisaFPGA).
+
 <img width="1280" height="720" alt="IMG_4056" src="https://github.com/user-attachments/assets/5dabf7c8-afa6-4504-9d14-0c4098c217ed" />
 
 # Start Here
@@ -217,7 +227,7 @@ Plug your USB-C power cable into the USB port marked USB IN on the left edge of 
 
 Your keyboard and mouse ports (both USB and Lisa) are on the bottom edge of the board, also on the left. Plug your keyboard and mouse into the appropriate set of ports depending on whether you're using Lisa or USB peripherals. If you're using Lisa peripherals, then it obviously matters which one you plug the keyboard into and which one you plug the mouse into, but for USB it doesn't; plug either peripheral into either port.
 
-Keep in mind that the board can be a bit picky when it comes to USB keyboard and mouse selection; there are certain ones that just won't work at all or will act weird. If this happens to you, just try another keyboard or mouse. I've had the best results with late 2000's and early 2010's peripherals, particularly the generic Dell and HP keyboards and mice that shipped with their machines, but plenty of other brands/models will work too. Modern gaming peripherals probably won't work, and neither will any keyboard that has a built-in USB hub. If you just can't find anything that works and want to buy something cheap, [this $14 Lenovo keyboard/mouse set](https://www.amazon.com/dp/B0837XJRR6) is tested and known to work.
+Keep in mind that the board can be a bit picky when it comes to USB keyboard and mouse selection; there are certain ones that just won't work at all or will act weird. If this happens to you, just try another keyboard or mouse. I've had the best results with late 2000's and early 2010's peripherals, particularly the generic Dell and HP keyboards and mice that shipped with their machines, but plenty of other brands/models will work too. USB hubs work too, and so do keyboards with a built-in hub, such as Apple's. If you just can't find anything that works and want to buy something cheap, [this $14 Lenovo keyboard/mouse set](https://www.amazon.com/dp/B0837XJRR6) is tested and known to work.
 
 <img width="1280" height="720" alt="IMG_4058" src="https://github.com/user-attachments/assets/a411373a-036a-49b3-bb60-b7b184c80f47" />
 
@@ -364,8 +374,8 @@ The ```top.sv``` module instantiates several other modules that implement the ma
 - ```IO_board.sv``` - The Lisa 1 and Lisa 2/5 I/O board.
 - ```Lite_Adapter.sv``` - The Lisa Lite adapter that's present in the 2/5; generates the PWM signal needed to run the Sony floppy drive's motor.
 - ```HDMI_Interface.sv``` - The module that takes the Lisa's video signal and spits out a corresponding HDMI signal.
-- ```usb_hid_host.sv``` - Two of these are instantiated; they handle comms with the USB keyboard and mouse.
-- ```usb_keyboard_interface.sv``` - Takes USB keyboard data from one of the ```usb_hid_host.sv``` modules and converts it to the Lisa keyboard protocol.
+- ```usb_softcpu.sv``` - The USB host for both ports: a PicoRV32 soft CPU that runs the firmware in ```tools/usb_fw```, plus a ```usb_sie.sv``` packet engine for each port. It handles low-speed and full-speed keyboards and mice, directly or through USB hubs. See ```docs/usb_softcpu_host_design.md```.
+- ```usb_keyboard_interface.sv``` - Takes USB keyboard data from ```usb_softcpu.sv``` and converts it to the Lisa keyboard protocol.
 - ```usb_mouse_interface.sv``` - Same as ```usb_keyboard_interface.sv```, except for the USB mouse.
 
 There are plenty of other sub-modules instantiated within these modules (like the 68K CPU, 6522 VIAs, COP421, and so on), but there are too many of those to list each one. Those should be pretty self-explanatory since they match the structure of the original Lisa.
