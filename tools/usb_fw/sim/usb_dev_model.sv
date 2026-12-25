@@ -37,6 +37,9 @@ module usb_dev_model #(
     bit    corrupt_next_crc = 0;
     bit    short_eop = 0;                               // end every packet with a 200 ns SE0 (a VL812 hub quirk)
     int    nak_ep1 = 0;
+    bit    mute = 0;                                    // ignore everything until the next bus reset
+    int    stall_cfg = 0;                               // refuse this many configuration-descriptor requests
+    int    bus_resets = 0;
     byte   last_setup [8];
     logic [6:0] my_addr = 0;
     bit    configured = 0, boot_protocol = 0;
@@ -202,7 +205,8 @@ module usb_dev_model #(
             16'h8006: begin
                 case (wvalue[15:8])
                     8'h01: foreach (dev_desc[i]) ctl.push_back(dev_desc[i]);
-                    8'h02: foreach (cfg_desc[i]) ctl.push_back(cfg_desc[i]);
+                    8'h02: if (stall_cfg > 0) begin stall_cfg--; ctl_stall = 1; end
+                           else foreach (cfg_desc[i]) ctl.push_back(cfg_desc[i]);
                     default: ctl_stall = 1;
                 endcase
             end
@@ -228,7 +232,8 @@ module usb_dev_model #(
                 t0 = $realtime;
                 wait (!lse0);
                 if ($realtime - t0 > 2500.0) begin
-                    my_addr = 0; configured = 0; ep1_toggle = 0; boot_protocol = 0;
+                    my_addr = 0; configured = 0; ep1_toggle = 0; boot_protocol = 0; mute = 0; bus_resets++;
+                    last_frame = -1;                              // no SOFs reach a port in reset: start counting afresh
                     $display("[%0t] %s: bus reset (%0.1f us)", $time, NAME, ($realtime - t0) / 1000.0);
                 end
                 continue;
@@ -251,7 +256,7 @@ module usb_dev_model #(
                 if (pkt[0] == 8'hA5) begin
                     if (last_frame >= 0 && f != ((last_frame + 1) & 11'h7FF))
                         fail($sformatf("SOF frame %0d after %0d", f, last_frame));
-                    if (sofs > 0) begin                       // measured start to start
+                    if (last_frame >= 0) begin                // measured start to start
                         automatic real dev = t0 - last_sof_t - 1.0e6;
                         if (dev < 0) dev = -dev;
                         if (dev > max_sof_jitter) max_sof_jitter = dev;
@@ -259,7 +264,7 @@ module usb_dev_model #(
                     last_frame = f; last_sof_t = t0; sofs++;
                     continue;
                 end
-                if (f[6:0] != my_addr) continue;              // not for us
+                if (f[6:0] != my_addr || mute) continue;      // not for us
                 if (pkt[0] == 8'h2D || pkt[0] == 8'hE1) begin // SETUP / OUT: a DATA packet follows
                     automatic bit is_setup = pkt[0] == 8'h2D;
                     wait_k(16, got);

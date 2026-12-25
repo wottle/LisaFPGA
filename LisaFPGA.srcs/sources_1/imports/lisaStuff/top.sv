@@ -1316,15 +1316,17 @@ module top(
     logic usb_core_rst;
     assign usb_core_rst = ~usb_core_rst_n;
 
-    // IOBUFs for the bidirectional D+/D- lines, driven only while the core asserts usb_oe. Port 0 is
+    // IOBUFs for the bidirectional D+/D- lines, driven only while usb_dp_t / usb_dm_t are low. Port 0 is
     // the connector historically wired for the mouse (MOUSE_DP/DN, labelled USB1); port 1 the one for
     // the keyboard (KBD_DP/DN, USB2). Either now accepts either device type.
     logic usb_dp_in_port0, usb_dp_out_port0, usb_dm_in_port0, usb_dm_out_port0, usb_oe_port0;
     logic usb_dp_in_port1, usb_dp_out_port1, usb_dm_in_port1, usb_dm_out_port1, usb_oe_port1;
-    IOBUF USB_PORT0_DP_BUF (.O(usb_dp_in_port0), .IO(MOUSE_DP), .I(usb_dp_out_port0), .T(~usb_oe_port0));
-    IOBUF USB_PORT0_DN_BUF (.O(usb_dm_in_port0), .IO(MOUSE_DN), .I(usb_dm_out_port0), .T(~usb_oe_port0));
-    IOBUF USB_PORT1_DP_BUF (.O(usb_dp_in_port1), .IO(KBD_DP),   .I(usb_dp_out_port1), .T(~usb_oe_port1));
-    IOBUF USB_PORT1_DN_BUF (.O(usb_dm_in_port1), .IO(KBD_DN),   .I(usb_dm_out_port1), .T(~usb_oe_port1));
+    // Output disables, one per pin so that each can be a register in the pin's own I/O block (see usb_sie.sv)
+    logic usb_dp_t_port0, usb_dm_t_port0, usb_dp_t_port1, usb_dm_t_port1;
+    IOBUF USB_PORT0_DP_BUF (.O(usb_dp_in_port0), .IO(MOUSE_DP), .I(usb_dp_out_port0), .T(usb_dp_t_port0));
+    IOBUF USB_PORT0_DN_BUF (.O(usb_dm_in_port0), .IO(MOUSE_DN), .I(usb_dm_out_port0), .T(usb_dm_t_port0));
+    IOBUF USB_PORT1_DP_BUF (.O(usb_dp_in_port1), .IO(KBD_DP),   .I(usb_dp_out_port1), .T(usb_dp_t_port1));
+    IOBUF USB_PORT1_DN_BUF (.O(usb_dm_in_port1), .IO(KBD_DN),   .I(usb_dm_out_port1), .T(usb_dm_t_port1));
 
     // Per-port core outputs, all in the core clock domain
     logic [1:0]        usb_typ_port0, usb_typ_port1;            // 0 none, 1 keyboard, 2 mouse, 3 gamepad
@@ -1364,7 +1366,8 @@ module top(
             .clk(usbclk_core), .reset(usb_core_rst),
             .usb_dp_i({usb_dp_in_port1, usb_dp_in_port0}), .usb_dm_i({usb_dm_in_port1, usb_dm_in_port0}),
             .usb_dp_o({usb_dp_out_port1, usb_dp_out_port0}), .usb_dm_o({usb_dm_out_port1, usb_dm_out_port0}),
-            .usb_oe({usb_oe_port1, usb_oe_port0}),
+            .usb_dp_t({usb_dp_t_port1, usb_dp_t_port0}), .usb_dm_t({usb_dm_t_port1, usb_dm_t_port0}),
+            .usb_oe({usb_oe_port1, usb_oe_port0}),       // only the ILA uses it
             .kbd_report(sc_kbd_report), .kbd_data(sc_kbd_data),
             .mouse_report(sc_mouse_report), .mouse_data(sc_mouse_data),
             .dbg_word(sc_dbg), .con_word(sc_con)
@@ -1379,6 +1382,8 @@ module top(
         assign usb_regs_port0 = {45'd0, sc_con};
         assign usb_regs_port1 = {32'd0, sc_dbg};
     end else begin : g_usb_m1nl
+        assign {usb_dp_t_port0, usb_dm_t_port0} = {2{~usb_oe_port0}};
+        assign {usb_dp_t_port1, usb_dm_t_port1} = {2{~usb_oe_port1}};
         assign {sc_kbd_report, sc_mouse_report, sc_kbd_data, sc_mouse_data, sc_dbg, sc_con} = '0;
 
         usb_hid_host_dual_rom usb_ucode_rom (
@@ -1424,6 +1429,8 @@ module top(
     // USB ILA. Probe packing must match tools/vivado_scripts/add_usb_ila.tcl -- five probes, because
     // the BASIC ChipScope licence hard-errors above that, at the END of synthesis. Clocked on the core
     // clock, so at 60MHz a full-speed bit is 5 samples wide and a low-speed bit 40.
+    // Its probes also load the soft-CPU host's pin registers, which can keep those out of the I/O blocks, so the pin
+    // timing of a debug build may differ from production.
     // ---------------------------------------------------------------------------------------------
     generate
     if (DEBUG_USB_ILA) begin : g_usb_ila

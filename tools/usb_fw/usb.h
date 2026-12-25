@@ -15,7 +15,11 @@ typedef struct {
     uint8_t parent;      // index + 1 of the hub it is on, 0 = root port
     uint8_t hub_port;
     uint8_t is_hub;
-    uint8_t hub_ports;   // hubs only
+    uint8_t hub_ports;   // hubs only, as is everything below
+    uint8_t ctl_fail;    // port requests failed in a row
+    uint8_t retry_mask;  // bit p: port p has a device that failed; try it again at retry_at[p]
+    uint8_t retry_n[8];  // retries so far, for the backoff
+    uint32_t retry_at[8];
 } usb_dev_t;
 
 extern usb_dev_t devs[MAX_DEVS];

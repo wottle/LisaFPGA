@@ -25,7 +25,9 @@ module usb_softcpu #(
     input  logic [1:0]  usb_dm_i,
     output logic [1:0]  usb_dp_o,
     output logic [1:0]  usb_dm_o,
-    output logic [1:0]  usb_oe,
+    output logic [1:0]  usb_dp_t,        // active-high output disables, straight to the IOBUFs' T pins
+    output logic [1:0]  usb_dm_t,
+    output logic [1:0]  usb_oe,          // for testbenches; leave open in the FPGA so the T registers fit in the I/O blocks
     // Reports for the Lisa side, as the old core produced them: data plus a one-cycle pulse
     output logic        kbd_report,
     output logic [55:0] kbd_data,        // {modifiers, key_5 .. key_0}
@@ -117,7 +119,8 @@ module usb_softcpu #(
             .clk (clk), .reset (reset),
             .bus_we (bus_wr && (p == 0 ? sel_sie0 : sel_sie1)), .bus_addr (mem_addr[7:0]),
             .bus_wdata (mem_wdata), .bus_wstrb (mem_wstrb), .bus_rdata (sie_q[p]),
-            .dp_i (usb_dp_i[p]), .dm_i (usb_dm_i[p]), .dp_o (usb_dp_o[p]), .dm_o (usb_dm_o[p]), .oe (usb_oe[p]));
+            .dp_i (usb_dp_i[p]), .dm_i (usb_dm_i[p]), .dp_o (usb_dp_o[p]), .dm_o (usb_dm_o[p]),
+            .dp_t (usb_dp_t[p]), .dm_t (usb_dm_t[p]), .oe (usb_oe[p]));
     end
 
     // ---- MMIO ----

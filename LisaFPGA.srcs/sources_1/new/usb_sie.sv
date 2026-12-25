@@ -48,7 +48,9 @@ module usb_sie #(
     input  logic        dm_i,
     output logic        dp_o,
     output logic        dm_o,
-    output logic        oe
+    output logic        dp_t,            // active-high output disables, one register per pin
+    output logic        dm_t,
+    output logic        oe               // copy of the above for testbenches (1 = driving)
 );
     localparam int FS_DIV = CLK_MHZ / 12;       // 5
     localparam int LS_DIV = CLK_MHZ * 2 / 3;    // 40
@@ -90,22 +92,30 @@ module usb_sie #(
     logic [10:0] frame_no;
 
     // ---- line input ----
-    logic [1:0] dp_s, dm_s;
+    // Every pin signal is registered in the I/O block itself, so D+ and D- stay matched, the outputs cannot glitch,
+    // and none of it depends on where a particular build places the logic.
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) logic dp_r, dm_r;
+    logic dp_q, dm_q;
     always_ff @(posedge clk) begin
-        dp_s <= {dp_s[0], dp_i};
-        dm_s <= {dm_s[0], dm_i};
+        dp_r <= dp_i;  dp_q <= dp_r;
+        dm_r <= dm_i;  dm_q <= dm_r;
     end
-    wire dp_q = dp_s[1], dm_q = dm_s[1];
     wire se0  = !dp_q && !dm_q;
     wire jl   = port_ls ? dm_q : dp_q;          // 1 = J
 
     // ---- line output ----
     logic drv, drv_se0, lvl;                    // lvl: 1 = J
-    always_comb begin
-        oe   = drv || bus_reset;
-        dp_o = (drv_se0 || bus_reset) ? 1'b0 : (port_ls ? !lvl :  lvl);
-        dm_o = (drv_se0 || bus_reset) ? 1'b0 : (port_ls ?  lvl : !lvl);
+    wire  driving = drv || bus_reset;
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE", EXTRACT_RESET = "no" *) logic dp_or, dm_or;  // same (absent) reset as the _tr registers, or they cannot share an I/O block
+    (* IOB = "TRUE", DONT_TOUCH = "TRUE" *) logic dp_tr = 1'b1, dm_tr = 1'b1;
+    always_ff @(posedge clk) begin
+        dp_or <= (drv_se0 || bus_reset) ? 1'b0 : (port_ls ? !lvl :  lvl);
+        dm_or <= (drv_se0 || bus_reset) ? 1'b0 : (port_ls ?  lvl : !lvl);
+        dp_tr <= !driving;
+        dm_tr <= !driving;
     end
+    assign dp_o = dp_or, dm_o = dm_or, dp_t = dp_tr, dm_t = dm_tr;
+    assign oe = !dp_tr;
 
     // ---- attach detection: 2.5 us of steady SE0 / non-SE0 while nobody is driving ----
     logic [$clog2(ATTACH+1)-1:0] steady;
@@ -114,7 +124,7 @@ module usb_sie #(
         se0_prev <= se0;
         if (reset) begin
             steady <= '0; attached <= 1'b0; attached_fs <= 1'b0;
-        end else if (oe || se0 != se0_prev) begin
+        end else if (driving || se0 != se0_prev) begin
             steady <= '0;
         end else if (steady != ATTACH) begin
             steady <= steady + 1;

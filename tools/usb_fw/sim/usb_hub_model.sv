@@ -13,7 +13,8 @@
 `timescale 1ns/1ps
 module usb_hub_model #(
     parameter int NPORTS = 3,
-    parameter string NAME = "hub"
+    parameter string NAME = "hub",
+    parameter logic [7:0] PWR2GOOD = 8'h32               // bPwrOn2PwrGood, 2 ms units
 ) (
     inout wire dp,
     inout wire dm,
@@ -45,6 +46,10 @@ module usb_hub_model #(
     end
 
     int errors = 0, resets = 0, pre_packets = 0;
+    // Failure hooks: mute = ignore everything, mute_ep0 = ignore requests but keep answering EP1 (both end at the
+    // next bus reset); stall_hubdesc = how many hub-descriptor requests to refuse
+    bit mute = 0, mute_ep0 = 0;
+    int stall_hubdesc = 0, bus_resets = 0;
     logic [6:0] my_addr = 0;
     bit configured = 0;
 
@@ -218,7 +223,7 @@ module usb_hub_model #(
     byte cfg_desc [25] = '{8'h09, 8'h02, 8'h19, 8'h00, 8'h01, 8'h01, 8'h00, 8'hA0, 8'h32,
                            8'h09, 8'h04, 8'h00, 8'h00, 8'h01, 8'h09, 8'h00, 8'h00, 8'h00,
                            8'h07, 8'h05, 8'h81, 8'h03, 8'h01, 8'h00, 8'h0C};
-    byte hub_desc [9]  = '{8'h09, 8'h29, 8'(NPORTS), 8'h0D, 8'h00, 8'h32, 8'h64, 8'h04, 8'hFF};   // port 2 non-removable, as on the aluminium Apple keyboard
+    byte hub_desc [9]  = '{8'h09, 8'h29, 8'(NPORTS), 8'h0D, 8'h00, PWR2GOOD, 8'h64, 8'h04, 8'hFF};   // port 2 non-removable, as on the aluminium Apple keyboard
 
     byte ctl [$];
     int  ctl_idx = 0;
@@ -236,7 +241,8 @@ module usb_hub_model #(
                           8'h02: foreach (cfg_desc[i]) ctl.push_back(cfg_desc[i]);
                           default: ctl_stall = 1;
                       endcase
-            16'hA006: foreach (hub_desc[i]) ctl.push_back(hub_desc[i]);      // hub descriptor
+            16'hA006: if (stall_hubdesc > 0) begin stall_hubdesc--; ctl_stall = 1; end
+                      else foreach (hub_desc[i]) ctl.push_back(hub_desc[i]);      // hub descriptor
             16'hA000: ctl = {8'h00, 8'h00, 8'h00, 8'h00};                    // GET_STATUS(hub)
             16'h0005: begin pending_addr = wvalue[6:0]; pending_addr_valid = 1; end
             16'h0009: configured = wvalue[7:0] != 0;
@@ -277,7 +283,7 @@ module usb_hub_model #(
                 t0 = $realtime;
                 wait (!lse0);
                 if ($realtime - t0 > 2500.0) begin                   // bus reset: the hub starts over
-                    my_addr = 0; configured = 0; ep1_toggle = 0;
+                    my_addr = 0; configured = 0; ep1_toggle = 0; mute = 0; mute_ep0 = 0; bus_resets++;
                     foreach (powered[p]) begin
                         powered[p] = 0; enabled[p] = 0; connected[p] = 0; c_conn[p] = 0; c_reset[p] = 0;
                     end
@@ -294,6 +300,7 @@ module usb_hub_model #(
                 f = {pkt[2][2:0], pkt[1]};
                 if (pkt[2][7:3] != rev5(crc5(f))) begin fail("CRC5"); continue; end
                 if (pkt[0] == 8'hA5 || f[6:0] != my_addr) continue;
+                if (mute || (mute_ep0 && f[10:7] == 0)) continue;
                 if (pkt[0] == 8'h2D || pkt[0] == 8'hE1) begin
                     automatic bit is_setup = pkt[0] == 8'h2D;
                     wait_k(16, got);

@@ -14,6 +14,8 @@ enum { EP_KBD = 1, EP_MOUSE, EP_HUB };
 typedef struct {
     uint8_t  used, dev, ep, kind, toggle, interval_ms;
     uint8_t  last_err;       // last failing result logged (0 = healthy), so a run of errors logs once
+    uint8_t  fail_n;         // failing polls in a row, and when the first one was
+    uint32_t fail_us;
     uint32_t last_us;
     uint8_t  report[8];      // keyboards: last accepted boot report
 } ep_t;
@@ -165,7 +167,7 @@ static int hid_classify(const uint8_t *r, int n) {
 // Enumeration
 // ===================================================================================================
 static uint8_t buf[512];
-static void hub_init(int idx, int ep, int interval);
+static int hub_init(int idx, int ep, int interval);
 
 typedef struct { uint8_t num, cls, sub, proto, ep, interval; uint16_t rlen; } iface_t;
 
@@ -235,7 +237,10 @@ static int enumerate(int port, int parent, int hub_port, int ls, int pre) {
     for (int k = 0; k < nif; k++) {
         iface_t *f = &ifs[k];
         if (!f->ep) continue;
-        if (f->cls == 9) { hub_init(idx, f->ep, f->interval); continue; }
+        if (f->cls == 9) {                                                  // a hub without working ports is no use: start over
+            if ((r = hub_init(idx, f->ep, f->interval)) < 0) goto fail;
+            continue;
+        }
         if (f->sub != 1) continue;                                          // boot interfaces only
         int len = f->rlen > sizeof buf ? (int)sizeof buf : f->rlen;
         int kind = 0;
@@ -269,10 +274,13 @@ fail:
 #define HUB_PORT_RESET   4
 #define C_PORT_CONNECTION 16
 
-static void hub_init(int idx, int ep, int interval) {
+static void recover(int idx);
+
+// Returns 0, or a negative R_* code if the hub did not accept a request.
+static int hub_init(int idx, int ep, int interval) {
     usb_dev_t *h = &devs[idx];
-    int r = req(h, 0xA0, 6, 0x2900, 0, buf, 9);
-    if (r < 7) { log_dev(h); log_str("hub descriptor failed\n"); return; }
+    int r = req(h, 0xA0, 6, 0x2900, 0, buf, 9), e;
+    if (r < 7) { log_dev(h); log_str("hub descriptor failed\n"); return r < 0 ? r : -R_PID; }
     h->hub_ports = buf[2];
     int pwr_ms  = buf[5] * 2 + 20;                       // bPwrOn2PwrGood, plus margin
     int ganged  = (buf[3] & 3) == 0;                      // wHubCharacteristics: one switch for all ports
@@ -286,19 +294,21 @@ static void hub_init(int idx, int ep, int interval) {
     // port's power-good time in between. A ganged hub switches everything at once, so no stagger,
     // but every port still needs its own request to leave the Powered-off state (USB 2.0, 11.11).
     if (ganged) {
-        for (int p = 1; p <= h->hub_ports; p++) req(h, 0x23, 3, HUB_PORT_POWER, p, 0, 0);
+        for (int p = 1; p <= h->hub_ports; p++)
+            if ((e = req(h, 0x23, 3, HUB_PORT_POWER, p, 0, 0)) < 0) return e;
         delay_ms(pwr_ms);
     } else {
         for (int pass = 0; pass < 2; pass++)
             for (int p = 1; p <= h->hub_ports; p++) {
                 int builtin = p < 8 && ((fixed >> p) & 1);
                 if (builtin != (pass == 0)) continue;
-                req(h, 0x23, 3, HUB_PORT_POWER, p, 0, 0);
+                if ((e = req(h, 0x23, 3, HUB_PORT_POWER, p, 0, 0)) < 0) return e;
                 delay_ms(pwr_ms);
             }
     }
     // the status endpoint can be as slow as 255 ms (Apple's older hub); poll it faster than that
     ep_add(idx, ep, EP_HUB, interval > 32 ? 32 : interval);
+    return 0;
 }
 
 static int hub_port_status(usb_dev_t *h, int p, uint16_t *status, uint16_t *change) {
@@ -309,10 +319,88 @@ static int hub_port_status(usb_dev_t *h, int p, uint16_t *status, uint16_t *chan
     return 0;
 }
 
+static void port_retry(usb_dev_t *h, int p, uint32_t ms) {
+    h->retry_mask |= 1 << p;
+    h->retry_at[p] = now_us() + ms * 1000u;
+}
+
+// 2, 4, 8, 16, then 30 s: enumerating blocks the other devices, so a device that never works must not do it often.
+static uint32_t backoff_ms(usb_dev_t *h, int p) {
+    uint32_t n = h->retry_n[p];
+    if (n < 4) h->retry_n[p]++;
+    return n < 4 ? 2000u << n : 30000u;
+}
+
+// A port request failed. A hub can stop accepting requests while its status endpoint still answers (seen on the
+// 2109:2815 switch), so after five in a row start the hub itself over. Returns 1 if it did: the hub's entry is gone.
+static int hub_ctl_failed(int idx, int p) {
+    usb_dev_t *h = &devs[idx];
+    log_dev(h); log_str("port "); log_dec(p); log_str(" request failed\n");
+    if (++h->ctl_fail < 5) return 0;
+    recover(idx);
+    return 1;
+}
+
+// Reset port p and enumerate what is on it. Returns 1 when done (or nothing is there), 0 if the device
+// failed every try, -1 if the hub did not accept a request.
+static int hub_port_setup(int idx, int p, int max_tries) {
+    usb_dev_t *h = &devs[idx];
+    uint16_t st, ch;
+    for (int tries = 0; tries < max_tries; tries++) {
+        if (tries) { log_dev(h); log_str("port "); log_dec(p); log_str(" retry\n"); delay_ms(100); }
+        if (req(h, 0x23, 3, HUB_PORT_RESET, p, 0, 0) < 0) return -1;
+        uint32_t t0 = now_us();
+        do {
+            delay_ms(10);
+            if (hub_port_status(h, p, &st, &ch) < 0) return -1;
+        } while (!(ch & 0x10) && now_us() - t0 < 500000u);                  // wait for C_PORT_RESET
+        req(h, 0x23, 1, C_PORT_CONNECTION + 4, p, 0, 0);
+        if (!(st & 1)) return 1;                                            // unplugged meanwhile
+        if (!(st & 2)) { log_dev(h); log_str("port "); log_dec(p); log_str(" did not enable\n"); continue; }
+        delay_ms(10);                                                       // reset recovery
+        int ls = (st >> 9) & 1;
+        if (enumerate(h->port, idx + 1, p, ls, ls) >= 0) return 1;
+    }
+    return 0;
+}
+
+static void hub_port_try(int idx, int p, int max_tries) {
+    usb_dev_t *h = &devs[idx];
+    int r = hub_port_setup(idx, p, max_tries);
+    if (r < 0) {
+        if (!hub_ctl_failed(idx, p)) port_retry(h, p, 100);
+        return;
+    }
+    h->ctl_fail = 0;
+    if (r == 0) port_retry(h, p, backoff_ms(h, p));
+}
+
+static void remove_child(int idx, int p) {
+    for (int i = 0; i < MAX_DEVS; i++)
+        if (devs[i].used && devs[i].parent == idx + 1 && devs[i].hub_port == p) dev_remove(i);
+}
+
+// Ports due for another try (see port_retry).
+static void hub_retries(int idx) {
+    usb_dev_t *h = &devs[idx];
+    for (int p = 1; p < 8 && h->used; p++) {
+        uint16_t st, ch;
+        if (!(h->retry_mask & (1 << p)) || (int32_t)(now_us() - h->retry_at[p]) < 0) continue;
+        h->retry_mask &= ~(1 << p);
+        if (hub_port_status(h, p, &st, &ch) < 0) {
+            if (!hub_ctl_failed(idx, p)) port_retry(h, p, 100);
+            continue;
+        }
+        remove_child(idx, p);
+        if (st & 1) hub_port_try(idx, p, 1);
+    }
+}
+
 static void hub_port_changed(int idx, int p) {
     usb_dev_t *h = &devs[idx];
     uint16_t st, ch;
-    if (hub_port_status(h, p, &st, &ch) < 0) { log_dev(h); log_str("port "); log_dec(p); log_str(" status read failed\n"); return; }
+    if (hub_port_status(h, p, &st, &ch) < 0) { hub_ctl_failed(idx, p); return; }   // the hub reports the change again
+    h->ctl_fail = 0;
     log_dev(h); log_str("port "); log_dec(p); log_str(" status "); log_hex(st, 4);
     log_str(" change "); log_hex(ch, 4); log_str("\n");
     for (int b = 0; b < 5; b++)                                             // acknowledge every change bit
@@ -323,28 +411,15 @@ static void hub_port_changed(int idx, int p) {
     int disabled = (ch & 2) && (st & 1) && !(st & 2);
     if (!(ch & 1) && !disabled) return;
 
-    for (int i = 0; i < MAX_DEVS; i++)                                      // whatever was there is gone
-        if (devs[i].used && devs[i].parent == idx + 1 && devs[i].hub_port == p) dev_remove(i);
+    remove_child(idx, p);                                                   // whatever was there is gone
+    h->retry_mask &= ~(1 << p);
+    h->retry_n[p] = 0;
     if (!(st & 1)) return;
 
     delay_ms(100);                                                          // attach debounce
-    // A device behind a hub that fails to enumerate gets the port reset and another go, up to three in all
-    // (root ports retry every 2 s on their own; hub ports used to give up until the device was replugged).
-    for (int tries = 0; tries < 3; tries++) {
-        if (tries) { log_dev(h); log_str("port "); log_dec(p); log_str(" retry\n"); delay_ms(100); }
-        req(h, 0x23, 3, HUB_PORT_RESET, p, 0, 0);
-        uint32_t t0 = now_us();
-        do {
-            delay_ms(10);
-            if (hub_port_status(h, p, &st, &ch) < 0) return;
-        } while (!(ch & 0x10) && now_us() - t0 < 500000u);                  // wait for C_PORT_RESET
-        req(h, 0x23, 1, C_PORT_CONNECTION + 4, p, 0, 0);
-        if (!(st & 1)) return;                                              // unplugged meanwhile
-        if (!(st & 2)) { log_dev(h); log_str("port "); log_dec(p); log_str(" did not enable\n"); continue; }
-        delay_ms(10);                                                       // reset recovery
-        int ls = (st >> 9) & 1;
-        if (enumerate(h->port, idx + 1, p, ls, ls) >= 0) return;
-    }
+    // A device behind a hub that fails to enumerate gets the port reset and another go, up to three in a row,
+    // then more at growing intervals (root ports retry every 2 s on their own).
+    hub_port_try(idx, p, 3);
 }
 
 // ===================================================================================================
@@ -366,6 +441,16 @@ static void poll_ep(int i) {
     } else if (!bad && e->last_err) {
         log_dev(d); log_str("EP"); log_dec(e->ep); log_str(" answering again\n");
         e->last_err = 0;
+    }
+    // Failing for a second: start the device over. (An unplugged one never gets this far: the root port or its
+    // hub reports it gone much sooner.)
+    if (!bad) {
+        e->fail_n = 0;
+        if (d->parent) devs[d->parent - 1].retry_n[d->hub_port & 7] = 0;
+    } else {
+        if (!e->fail_n) e->fail_us = now_us();
+        if (e->fail_n < 255) e->fail_n++;
+        if (e->fail_n >= 4 && now_us() - e->fail_us > 1000000u) { recover(e->dev); return; }
     }
     if (st == R_STALL) {                                                    // CLEAR_FEATURE(ENDPOINT_HALT)
         req(d, 0x02, 1, 0, 0x80 | e->ep, 0, 0);
@@ -395,7 +480,7 @@ static void poll_ep(int i) {
         }
         break;
     case EP_HUB:
-        for (int p = 1; p <= d->hub_ports && p < 8; p++)
+        for (int p = 1; p <= d->hub_ports && p < 8 && d->used; p++)         // the hub itself may be started over
             if (rx[0] & (1 << p)) hub_port_changed(e->dev, p);
         break;
     }
@@ -410,6 +495,23 @@ static struct { uint8_t state, fs; uint32_t t0; } ports[NUM_PORTS];
 static void root_teardown(int p) {
     for (int i = 0; i < MAX_DEVS; i++)
         if (devs[i].used && devs[i].port == p && !devs[i].parent) dev_remove(i);
+}
+
+// Start a device over from a reset: its hub port if it is behind a hub, otherwise the root port.
+static void recover(int idx) {
+    usb_dev_t *d = &devs[idx];
+    int p = d->port, hp = d->hub_port;
+    log_dev(d); log_str("not answering, starting over\n");
+    if (d->parent) {
+        usb_dev_t *h = &devs[d->parent - 1];
+        dev_remove(idx);
+        port_retry(h, hp, h->retry_n[hp & 7] ? backoff_ms(h, hp) : 0);
+        if (!h->retry_n[hp & 7]) h->retry_n[hp & 7] = 1;
+    } else {
+        root_teardown(p);
+        ports[p].state = P_FAILED;
+        ports[p].t0 = now_us() - 2000001u;                                  // reset it on the next pass
+    }
 }
 
 static void root_poll(int p) {
@@ -466,6 +568,8 @@ void usb_host_init(void) {
 
 void usb_host_poll(void) {
     for (int p = 0; p < NUM_PORTS; p++) root_poll(p);
+    for (int i = 0; i < MAX_DEVS; i++)
+        if (devs[i].used && devs[i].retry_mask) hub_retries(i);
     for (int i = 0; i < MAX_EPS; i++) {
         if (!eps[i].used) continue;
         if (now_us() - eps[i].last_us < eps[i].interval_ms * 1000u) continue;

@@ -205,3 +205,29 @@ no new clocks or BUFGs; 60 MHz is undemanding for PicoRV32 on a -2 part.
 - **Short EOPs:** some hubs repeat a low-speed reply with a ~200 ns full-speed EOP. `usb_sie` ends a packet after 6
   samples (100 ns) of SE0 instead of waiting for a low-speed sample point.
 - **Ganged hubs** get SET_PORT_POWER on every port, as USB 2.0 11.11 requires.
+
+## Pin registers and automatic recovery, 2026-12-24
+
+The switch above still failed some cold starts on the `usb-only` branch (1 of 5 one day, 5 of 5 the next with the same build and
+the same setup). The trigger is unknown, and no single build has been shown to cure it. Two changes came out of it:
+
+- **Pin registers:** every D+/D- signal (in, out, output enable) goes through a register in the pin's own I/O block
+  (`dp_r`/`dm_r`, `dp_or`/`dm_or`, `dp_tr`/`dm_tr` in `usb_sie.sv`), so the pin timing no longer depends on placement.
+  `EXTRACT_RESET = "no"` keeps the output and enable registers on the same control signals; without it the enables
+  do not fit in the I/O block. Check a build by their location: OLOGIC (OUTFF, TFF) and ILOGIC (IFF).
+- **Recovery:** the firmware used to give up when a hub's setup failed, when a working device stopped answering, or after
+  three failed tries behind a hub. Now:
+  - a hub whose setup fails is reset and set up again;
+  - a device whose polls keep failing for a second is reset and enumerated again, through its hub's port or the root port;
+  - a hub that refuses five port requests in a row is reset, even if its status endpoint still answers (the 2109:2815
+    switch does this);
+  - a device behind a hub that fails its three tries is retried after 2, 4, 8, 16 and then every 30 s.
+
+  The log says `not answering, starting over` when this happens. A device that ignores a bus reset still has to be
+  unplugged. `sim/tb_recover.sv` covers each case; the old firmware fails them.
+- **Hardware, 2026-12-24 (`usb-only` build):** the switch worked in 5 of 5 cold starts, before and after its button was used, and hubs, both
+  keyboards, the mouse and the hard disk still work. The old build also managed 5 of 5 that day, so this does not prove
+  that the recovery was needed. It was then written to the config flash and also passed from a cold start.
+- **Hardware, 2026-12-25 (`main` build, USB at 59.975 MHz):** WNS +0.257 / WHS +0.009, 0 failing setup/hold endpoints. The switch
+  worked in 5 of 5 cold starts from a JTAG load. The build was then written to the config flash, and everything passed
+  from a cold start.
